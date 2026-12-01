@@ -1,0 +1,24 @@
+{
+  "nodes": {
+    "root": {
+      "inputs": {
+        "subflake": "subflake"
+      }
+    },
+    "subflake": {
+      "locked": {
+        "lastModified": 1,
+        "narHash": "sha256-Xa1BlOY/UylVFF0OKpE26iF0D6cSx4mQNl+SPu9h7zI=",
+        "path": "/nix/store/687lq2bk6s6c4wgz7sv190wj074x942s-subflake",
+        "type": "path"
+      },
+      "original": {
+        "narHash": "sha256-Xa1BlOY/UylVFF0OKpE26iF0D6cSx4mQNl+SPu9h7zI=",
+        "path": "/nix/store/687lq2bk6s6c4wgz7sv190wj074x942s-subflake",
+        "type": "path"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

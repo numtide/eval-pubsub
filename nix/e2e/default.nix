@@ -10,28 +10,12 @@ let
   pubsub-builder = lib.getExe' pubsub "pubsub-builder";
   pubsub-cli = lib.getExe' pubsub "pubsub-cli";
 
-  hello = {
-    name = "hello";
-    system = pkgs.stdenv.hostPlatform.system;
-    builder = "/bin/sh";
-    args = [
-      "-c"
-      "echo hello > $out"
-    ];
-  };
+  helloDrvPath =
+    builtins.unsafeDiscardStringContext
+      ((import ./subflake/flake.nix).outputs { }).evalJobs.hello.drvPath;
 
-  helloDrvPath = builtins.unsafeDiscardStringContext (derivation hello).drvPath;
-
-  flake = pkgs.writeTextDir "flake.nix" ''
-    {
-      outputs = _: {
-        evalJobs = {
-          hello = derivation ${pkgs.lib.generators.toPretty { } hello};
-          broken = throw "boom";
-        };
-      };
-    }
-  '';
+  flake = "${./flake}";
+  subflake = "${./subflake}";
 
   submitJob = pkgs.writeText "submit-job.json" (
     builtins.toJSON {
@@ -51,6 +35,18 @@ pkgs.testers.runNixOSTest {
       imports = [
         nixosModules."pubsubSubmitter"
       ];
+
+      system.extraDependencies = [
+        flake
+        subflake
+      ];
+
+      environment = {
+        systemPackages = [
+          pubsub
+        ];
+        sessionVariables."JOB_JSON" = submitJob;
+      };
 
       virtualisation.cores = 4;
 
@@ -76,6 +72,18 @@ pkgs.testers.runNixOSTest {
         openFirewall = true;
         logLevel = "pubsub_=trace";
       };
+
+      virtualisation.forwardPorts = [
+        {
+          from = "host";
+          host.port = 2221;
+          guest.port = 22;
+        }
+      ];
+      services.openssh.enable = true;
+      users.users."root".openssh.authorizedKeys.keys = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVkFvalffJ/SMjJGG3WPiqCqFygnWzhGUaeALBIoCsJ cardno:23_148_290"
+      ];
     };
 
     builder = {
@@ -91,8 +99,6 @@ pkgs.testers.runNixOSTest {
         ];
       };
 
-      system.extraDependencies = [ flake ];
-
       systemd.services."pubsub-builder".environment."RUST_BACKTRACE" = "1";
       services.pubsub.builder = {
         enable = true;
@@ -102,6 +108,18 @@ pkgs.testers.runNixOSTest {
           submitter = "http://submitter:10000";
         };
       };
+
+      virtualisation.forwardPorts = [
+        {
+          from = "host";
+          host.port = 2222;
+          guest.port = 22;
+        }
+      ];
+      services.openssh.enable = true;
+      users.users."root".openssh.authorizedKeys.keys = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVkFvalffJ/SMjJGG3WPiqCqFygnWzhGUaeALBIoCsJ cardno:23_148_290"
+      ];
     };
   };
 

@@ -1,4 +1,5 @@
 pub mod error;
+mod gather_flake_inputs;
 
 use std::{
     collections::HashSet,
@@ -126,46 +127,32 @@ impl EvalJob {
     async fn resolve<RW>(
         self,
         nix_client: &mut NixClient<RW>,
-    ) -> Result<(common::EvalJob, HashSet<wire::StorePath>), Error>
+    ) -> Result<(common::EvalJob, Vec<wire::StorePath>), Error>
     where
         RW: AsyncRead + AsyncWrite + Unpin + Send,
     {
         match self {
             Self::Flake { flake_ref, attrs } => {
-                let mut child = Command::new("nix")
-                    .args(&[
-                        "--extra-experimental-features",
-                        "nix-command flakes",
-                        "flake",
-                        "metadata",
-                        "--json",
-                    ])
-                    .arg(&flake_ref)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::inherit())
-                    .spawn()
+                let (store_path, nar_hash) = gather_flake_inputs::resolve_flake_ref(&flake_ref)
+                    .await
                     .unwrap();
-
-                let stdout = child.stdout.take().expect("stdout is piped");
-
-                let mut value: serde_json::Value = serde_json::from_reader(stdout).unwrap();
-                let store_path: serde_json::Value = value["path"].take();
-                let store_path: String = serde_json::from_value(store_path).unwrap();
 
                 log::info!("resolved {} to {}", flake_ref, store_path);
 
                 let eval_job = common::EvalJob {
                     r#type: Some(common::eval_job::Type::Flake(common::eval_job::Flake {
-                        store_path: store_path.clone(),
+                        store_path: store_path.to_string(),
                         attrs,
                     })),
                 };
 
-                let closure = nix_client
-                    .get_closure(&store_path.try_into().unwrap())
-                    .await?
-                    .ok_or(Error::FailedToFetchClosure(flake_ref))?;
+                let mut closure = gather_flake_inputs::gather_flake_inputs(&store_path, &nar_hash)
+                    .await
+                    .unwrap();
+
+                log::info!("gathered {} inputs for {}", closure.len(), flake_ref);
+
+                closure.push(store_path);
 
                 Ok((eval_job, closure))
             }
@@ -177,9 +164,7 @@ impl TryFrom<common::EvalJob> for EvalJob {
     type Error = Error;
 
     fn try_from(value: common::EvalJob) -> Result<Self, Self::Error> {
-        let value = value
-            .r#type
-            .ok_or(GrpcError::field_missing(&["type", "type"]))?;
+        let value = value.r#type.ok_or(GrpcError::field_missing(&["type"]))?;
         match value {
             common::eval_job::Type::Flake(flake) => Ok(EvalJob::Flake {
                 flake_ref: format!("path:{}", flake.store_path),
@@ -222,7 +207,7 @@ impl AnonymousJob {
     async fn resolve<RW>(
         self,
         nix_client: &mut NixClient<RW>,
-    ) -> Result<(common::AnonymousJob, HashSet<wire::StorePath>), Error>
+    ) -> Result<(common::AnonymousJob, Vec<wire::StorePath>), Error>
     where
         RW: AsyncRead + AsyncWrite + Unpin + Send,
     {
