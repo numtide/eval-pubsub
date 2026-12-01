@@ -95,76 +95,69 @@ impl StorePath {
 }
 
 fn parse_string<'a>(input: &'a [u8]) -> IResult<&'a [u8], String> {
-    nom::multi::fold(
-        0..,
-        nom::character::complete::anychar,
-        String::new,
-        |mut string, c| {
-            string.push(c);
-            string
-        },
-    )
-    .parse(input)
+    let (input, bytes) = nom::combinator::rest(input)?;
+
+    Ok((input, String::from_utf8(bytes.to_owned()).unwrap()))
 }
 
 impl<'a> NixDeserialize<'a> for StorePath {
-    fn deserialize(_protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        wire::bytes::with_bytes(
-            |input: &'a [u8]| {
-                let (store_dir, path) = if nom::character::anychar(input)?.1 == '/' {
-                    let (input, parts): (_, Vec<&'a [u8]>) = nom::multi::separated_list1(
-                        nom::character::complete::char('/'),
-                        nom::bytes::complete::take_till(|c| c == '/' as u8),
-                    )
-                    .parse(&input[1..])?;
-                    let _ = nom::combinator::eof(input)?;
+    type Error = nom::error::Error<&'a [u8]>;
 
-                    let (path, store_dir) = parts.split_last().unwrap();
-                    let store_dir: String = ["/"]
-                        .into_iter()
-                        .chain(
-                            store_dir
-                                .into_iter()
-                                .map(|b| unsafe { str::from_utf8_unchecked(b) })
-                                .intersperse("/"),
-                        )
-                        .collect();
-
-                    (Some(store_dir), *path)
-                } else {
-                    (None, input)
-                };
-
-                println!("got input {:?}", path);
-
-                let (input, (hash, name)) = nom::sequence::separated_pair(
-                    nom::bytes::complete::is_a("0123456789abcdfghijklmnpqrsvwxyz"),
-                    nom::character::char('-'),
-                    parse_string,
+    fn deserialize(
+        _protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        wire::bytes::with_bytes(|input: &'a [u8]| {
+            let (store_dir, path) = if nom::character::anychar(input)?.1 == '/' {
+                let (input, parts): (_, Vec<&'a [u8]>) = nom::multi::separated_list1(
+                    nom::character::streaming::char('/'),
+                    nom::bytes::streaming::take_till(|c| c == '/' as u8),
                 )
-                .parse(path)?;
+                .parse(&input[1..])?;
+                let _ = nom::combinator::eof(input)?;
 
-                println!("got hash {:?} and name {}", hash, name);
+                let (path, store_dir) = parts.split_last().unwrap();
+                let store_dir: String = ["/"]
+                    .into_iter()
+                    .chain(
+                        store_dir
+                            .into_iter()
+                            .map(|b| unsafe { str::from_utf8_unchecked(b) })
+                            .intersperse("/"),
+                    )
+                    .collect();
 
-                let hash: [u8; 20] = from_nix_base32(unsafe { str::from_utf8_unchecked(hash) })
-                    .expect("a valid base32 encoded hash")
-                    .try_into()
-                    .expect("a hash of length 160 bits (20 bytes)");
+                (Some(store_dir), *path)
+            } else {
+                (None, input)
+            };
 
-                println!("got hash {:?} and name {} with {:?}", hash, name, input);
+            println!("got input {:?}", path);
 
-                Ok((
-                    input,
-                    Self {
-                        store_dir: store_dir,
-                        hash: StorePathHash { hash },
-                        name,
-                    },
-                ))
-            },
-            true,
-        )
-        .parse(input)
+            let (input, (hash, name)) = nom::sequence::separated_pair(
+                nom::bytes::streaming::is_a("0123456789abcdfghijklmnpqrsvwxyz"),
+                nom::character::char('-'),
+                parse_string,
+            )
+            .parse(path)?;
+
+            println!("got hash {:?} and name {}", hash, name);
+
+            let hash: [u8; 20] = from_nix_base32(unsafe { str::from_utf8_unchecked(hash) })
+                .expect("a valid base32 encoded hash")
+                .try_into()
+                .expect("a hash of length 160 bits (20 bytes)");
+
+            println!("got hash {:?} and name {} with {:?}", hash, name, input);
+
+            Ok((
+                input,
+                Self {
+                    store_dir: store_dir,
+                    hash: StorePathHash { hash },
+                    name,
+                },
+            ))
+        })
     }
 }
 
@@ -199,8 +192,6 @@ impl NixSerialize for StorePath {
 
 #[cfg(test)]
 mod test {
-    use nom::AsBytes;
-
     use super::*;
 
     #[test]
@@ -221,8 +212,9 @@ mod test {
         let mut store_path_bytes = BytesMut::new();
         store_path.serialize(ProtocolVersion::default(), &mut store_path_bytes);
 
-        let (remainder, store_path_roundtrip) =
-            StorePath::deserialize(ProtocolVersion::default(), store_path_bytes.as_ref()).unwrap();
+        let (remainder, store_path_roundtrip) = StorePath::deserialize(ProtocolVersion::default())
+            .parse(store_path_bytes.as_ref())
+            .unwrap();
 
         assert!(
             remainder.is_empty(),
@@ -251,8 +243,9 @@ mod test {
         let mut store_path_bytes = BytesMut::new();
         store_path.serialize(ProtocolVersion::default(), &mut store_path_bytes);
 
-        let (remainder, store_path_roundtrip) =
-            StorePath::deserialize(ProtocolVersion::default(), store_path_bytes.as_ref()).unwrap();
+        let (remainder, store_path_roundtrip) = StorePath::deserialize(ProtocolVersion::default())
+            .parse(store_path_bytes.as_ref())
+            .unwrap();
 
         assert!(
             remainder.is_empty(),

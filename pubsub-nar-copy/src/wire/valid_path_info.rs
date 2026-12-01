@@ -1,3 +1,5 @@
+use nom::Parser as _;
+
 use crate::wire::{NixDeserialize, NixSerialize, StorePath, UnkeyedValidPathInfo};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,14 +15,14 @@ impl ValidPathInfo {
 }
 
 impl<'a> NixDeserialize<'a> for ValidPathInfo {
+    type Error = nom::error::Error<&'a [u8]>;
+
     fn deserialize(
         protocol_version: super::ProtocolVersion,
-        input: &'a [u8],
-    ) -> nom::IResult<&'a [u8], Self> {
-        let (input, path) = StorePath::deserialize(protocol_version, input)?;
-        let (input, info) = UnkeyedValidPathInfo::deserialize(protocol_version, input)?;
-
-        Ok((input, ValidPathInfo { path, info }))
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        StorePath::deserialize(protocol_version)
+            .and(UnkeyedValidPathInfo::deserialize(protocol_version))
+            .map(|(path, info)| ValidPathInfo { path, info })
     }
 }
 

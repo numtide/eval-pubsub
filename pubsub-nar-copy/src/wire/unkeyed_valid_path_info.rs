@@ -2,6 +2,7 @@ use bytes::BufMut;
 use bytes::BytesMut;
 use nom::IResult;
 use nom::Parser as _;
+use nom::error::dbg_dmp;
 
 use crate::wire;
 use crate::wire::NarHash;
@@ -26,48 +27,61 @@ pub struct UnkeyedValidPathInfo {
 }
 
 impl<'a> NixDeserialize<'a> for UnkeyedValidPathInfo {
+    type Error = nom::error::Error<&'a [u8]>;
+
     fn deserialize(
         protocol_version: ProtocolVersion,
-        input: &'a [u8],
-    ) -> IResult<&'a [u8], UnkeyedValidPathInfo> {
-        let (input, deriver) = OptStorePath::deserialize(protocol_version, input)?;
-        let (input, nar_hash) = NarHash::deserialize(protocol_version, input)?;
-        let (input, references) =
-            <Vec<StorePath> as NixDeserialize>::deserialize(protocol_version, input)?;
-        let (input, registration_time) = Time::deserialize(protocol_version, input)?;
-        let (input, nar_size) = u64::deserialize(protocol_version, input)?;
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        let proto = protocol_version >= ProtocolVersion::from_parts(1, 16);
 
-        let (input, (ultimate, signatures, ca)) =
-            if protocol_version >= ProtocolVersion::from_parts(1, 16) {
-                let (input, ultimate) = bool::deserialize(protocol_version, input)?;
-                let (input, signatures) =
-                    <Vec<Signature> as NixDeserialize>::deserialize(protocol_version, input)?;
-                let (input, ca) = String::deserialize(protocol_version, input)?;
-
+        move |input| {
+            let (
+                input,
                 (
-                    input,
-                    (
-                        Some(ultimate),
-                        Some(signatures),
-                        if ca.is_empty() { None } else { Some(ca) },
+                    deriver,
+                    nar_hash,
+                    references,
+                    registration_time,
+                    nar_size,
+                    ultimate,
+                    signatures,
+                    ca,
+                ),
+            ) = (
+                OptStorePath::deserialize(protocol_version),
+                NarHash::deserialize(protocol_version),
+                nom::multi::length_count(
+                    nom::number::streaming::le_u64,
+                    StorePath::deserialize(protocol_version),
+                ),
+                Time::deserialize(protocol_version),
+                u64::deserialize(protocol_version),
+                nom::combinator::cond(proto, bool::deserialize(protocol_version)),
+                nom::combinator::cond(
+                    proto,
+                    nom::multi::length_count(
+                        nom::number::streaming::le_u64,
+                        Signature::deserialize(protocol_version),
                     ),
-                )
-            } else {
-                (input, (None, None, None))
-            };
-        Ok((
-            input,
-            Self {
-                deriver,
-                nar_hash,
-                references,
-                registration_time,
-                nar_size,
-                ultimate,
-                signatures,
-                ca,
-            },
-        ))
+                ),
+                nom::combinator::cond(proto, String::deserialize(protocol_version)),
+            )
+                .parse(input)?;
+
+            Ok((
+                input,
+                Self {
+                    deriver,
+                    nar_hash,
+                    references,
+                    registration_time,
+                    nar_size,
+                    ultimate,
+                    signatures,
+                    ca,
+                },
+            ))
+        }
     }
 }
 
@@ -75,7 +89,10 @@ impl NixSerialize for UnkeyedValidPathInfo {
     fn serialize(&self, protocol_version: ProtocolVersion, bytes: &mut BytesMut) {
         self.deriver.serialize(protocol_version, bytes);
         self.nar_hash.serialize(protocol_version, bytes);
-        self.references.serialize(protocol_version, bytes);
+        bytes.put_u64_le(self.references.len() as u64);
+        self.references
+            .iter()
+            .for_each(|reference| reference.serialize(protocol_version, bytes));
         self.registration_time.serialize(protocol_version, bytes);
         self.nar_size.serialize(protocol_version, bytes);
         if protocol_version >= ProtocolVersion::from_parts(1, 16) {
@@ -84,12 +101,17 @@ impl NixSerialize for UnkeyedValidPathInfo {
                 .serialize(protocol_version, bytes);
 
             match &self.signatures {
-                Some(signatures) => signatures.serialize(protocol_version, bytes),
-                None => Vec::<Signature>::new().serialize(protocol_version, bytes),
+                Some(signatures) => {
+                    bytes.put_u64_le(signatures.len() as u64);
+                    signatures
+                        .iter()
+                        .for_each(|signature| signature.serialize(protocol_version, bytes))
+                }
+                None => bytes.put_u64_le(0),
             }
             match &self.ca {
                 Some(ca) => ca.serialize(protocol_version, bytes),
-                None => "".serialize(protocol_version, bytes),
+                None => bytes.put_u64_le(0),
             }
         }
     }
@@ -133,14 +155,15 @@ mod test {
             signatures: Some(vec![
                 "cache.nixos.org-1:7quQ3efvQruDNsI0EVCN5zuy/ubbEi3Z6xq+sIIze3g5/52GZackQW702X/d/InsGQd4xa+/WR0jreTa4crJBQ==",
             ].into_iter().map(Signature::try_from).collect::<Result<Vec<_>, _>>().unwrap()),
-            ca: None,
+            ca: Some(String::from("")),
         };
 
         let mut path_info_bytes = BytesMut::new();
         path_info.serialize(ProtocolVersion::default(), &mut path_info_bytes);
 
         let (remainder, path_info_roundtrip) =
-            UnkeyedValidPathInfo::deserialize(ProtocolVersion::default(), path_info_bytes.as_ref())
+            UnkeyedValidPathInfo::deserialize(ProtocolVersion::default())
+                .parse(path_info_bytes.as_ref())
                 .unwrap();
 
         assert!(

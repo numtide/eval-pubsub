@@ -1,3 +1,5 @@
+use nom::Parser as _;
+
 use crate::wire::{NixDeserialize, TraceLine, size::Size, verbosity::Verbosity};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -11,27 +13,29 @@ pub struct NixError {
 }
 
 impl<'a> NixDeserialize<'a> for NixError {
+    type Error = nom::error::Error<&'a [u8]>;
+
     fn deserialize(
         protocol_version: super::ProtocolVersion,
-        input: &'a [u8],
-    ) -> nom::IResult<&'a [u8], Self> {
-        let (input, r#type) = String::deserialize(protocol_version, input)?;
-        let (input, level) = Verbosity::deserialize(protocol_version, input)?;
-        let (input, name) = String::deserialize(protocol_version, input)?;
-        let (input, msg) = String::deserialize(protocol_version, input)?;
-        let (input, have_pos) = Size::deserialize(protocol_version, input)?;
-        let (input, traces) = <Vec<TraceLine>>::deserialize(protocol_version, input)?;
-
-        Ok((
-            input,
-            Self {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        (
+            String::deserialize(protocol_version),
+            Verbosity::deserialize(protocol_version),
+            String::deserialize(protocol_version),
+            String::deserialize(protocol_version),
+            Size::deserialize(protocol_version),
+            nom::multi::length_count(
+                nom::number::streaming::le_u64,
+                TraceLine::deserialize(protocol_version),
+            ),
+        )
+            .map(|(r#type, level, name, msg, have_pos, traces)| Self {
                 r#type,
                 level,
                 name,
                 msg,
                 have_pos,
                 traces,
-            },
-        ))
+            })
     }
 }

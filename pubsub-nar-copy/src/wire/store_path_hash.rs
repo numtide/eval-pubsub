@@ -67,24 +67,19 @@ impl TryFrom<Vec<u8>> for StorePathHash {
 }
 
 impl<'a> NixDeserialize<'a> for StorePathHash {
+    type Error = nom::error::Error<&'a [u8]>;
+
     fn deserialize(
         _protocol_version: wire::ProtocolVersion,
-        input: &'a [u8],
-    ) -> nom::IResult<&'a [u8], Self> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
         wire::bytes::with_bytes(
-            |input| {
-                let (input, hash) =
-                    nom::bytes::complete::is_a("0123456789abcdfghijklmnpqrsvwxyz").parse(input)?;
-                let hash: [u8; 20] = from_nix_base32(unsafe { str::from_utf8_unchecked(hash) })
+            nom::bytes::complete::is_a("0123456789abcdfghijklmnpqrsvwxyz").map(|hash| Self {
+                hash: from_nix_base32(unsafe { str::from_utf8_unchecked(hash) })
                     .expect("a valid base32 encoded hash")
                     .try_into()
-                    .expect("a hash of length 160 bits (20 bytes)");
-
-                Ok((input, Self { hash }))
-            },
-            true,
+                    .expect("a hash of length 160 bits (20 bytes)"),
+            }),
         )
-        .parse(input)
     }
 }
 

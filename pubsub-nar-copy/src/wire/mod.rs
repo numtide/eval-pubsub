@@ -5,7 +5,6 @@ mod nar_hash;
 mod operation;
 mod opt_store_path;
 mod protocol_version;
-mod set;
 mod signature;
 mod size;
 mod store_path;
@@ -19,7 +18,7 @@ mod valid_path_info;
 mod verbosity;
 
 use ::bytes::{BufMut, BytesMut};
-use nom::{IResult, Parser as _};
+use nom::Parser as _;
 
 pub use error::*;
 pub use nar::*;
@@ -42,7 +41,11 @@ pub trait NixDeserialize<'a>
 where
     Self: Sized,
 {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self>;
+    type Error: nom::error::ParseError<&'a [u8]>;
+
+    fn deserialize(
+        protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error>;
 }
 
 pub trait NixSerialize
@@ -52,10 +55,13 @@ where
     fn serialize(&self, protocol_version: ProtocolVersion, bytes: &mut BytesMut);
 }
 
-impl NixDeserialize<'_> for bool {
-    fn deserialize(_protocol_version: ProtocolVersion, input: &'_ [u8]) -> IResult<&'_ [u8], Self> {
-        let (input, ultimate) = nom::number::le_u64().parse(input)?;
-        Ok((input, ultimate > 0))
+impl<'a> NixDeserialize<'a> for bool {
+    type Error = nom::error::Error<&'a [u8]>;
+
+    fn deserialize(
+        _protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        nom::number::le_u64().map(|ultimate| ultimate > 0)
     }
 }
 
@@ -65,10 +71,13 @@ impl NixSerialize for bool {
     }
 }
 
-impl NixDeserialize<'_> for u64 {
-    fn deserialize(_protocol_version: ProtocolVersion, input: &'_ [u8]) -> IResult<&'_ [u8], Self> {
-        let (input, value) = nom::number::le_u64().parse(input)?;
-        Ok((input, value))
+impl<'a> NixDeserialize<'a> for u64 {
+    type Error = nom::error::Error<&'a [u8]>;
+
+    fn deserialize(
+        _protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        nom::number::le_u64()
     }
 }
 

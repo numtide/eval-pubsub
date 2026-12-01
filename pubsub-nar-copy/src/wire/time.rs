@@ -25,10 +25,12 @@ impl From<Time> for u64 {
 }
 
 impl<'a> NixDeserialize<'a> for Time {
-    fn deserialize(_protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, time) = nom::number::le_u64().parse(input)?;
+    type Error = nom::error::Error<&'a [u8]>;
 
-        Ok((input, Self(time)))
+    fn deserialize(
+        _protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        nom::number::le_u64().map(Self)
     }
 }
 

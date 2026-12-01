@@ -48,12 +48,12 @@ impl TryFrom<u64> for Verbosity {
 }
 
 impl<'a> NixDeserialize<'a> for Verbosity {
+    type Error = nom::error::Error<&'a [u8]>;
+
     fn deserialize(
         _protocol_version: super::ProtocolVersion,
-        input: &[u8],
-    ) -> nom::IResult<&[u8], Self> {
-        let (input, verbosity) = nom::number::le_u64().parse(input)?;
-
-        Ok((input, Self::try_from(verbosity).unwrap()))
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = <Verbosity as NixDeserialize<'a>>::Error>
+    {
+        nom::number::le_u64().map(|verbosity| Self::try_from(verbosity).unwrap())
     }
 }

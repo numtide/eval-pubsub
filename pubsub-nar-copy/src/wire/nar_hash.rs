@@ -1,7 +1,7 @@
 use std::io::Cursor;
 
 use bytes::{BufMut as _, BytesMut};
-use nom::IResult;
+use nom::{IResult, Parser as _};
 
 use crate::wire::{self, NixDeserialize, NixSerialize, ProtocolVersion};
 
@@ -52,15 +52,14 @@ impl NarHash {
 }
 
 impl<'a> NixDeserialize<'a> for NarHash {
+    type Error = nom::error::Error<&'a [u8]>;
+
     fn deserialize(
         protocol_version: ProtocolVersion,
-        input: &'a [u8],
-    ) -> IResult<&'a [u8], NarHash> {
-        let (input, string) = String::deserialize(protocol_version, input)?;
-
-        let hash = base16::decode(&string).unwrap();
-
-        Ok((input, NarHash(hash.try_into().unwrap())))
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        String::deserialize(protocol_version)
+            .map(|hash| base16::decode(&hash).unwrap())
+            .map(|hash| NarHash(hash.try_into().unwrap()))
     }
 }
 
@@ -84,8 +83,9 @@ mod tests {
 
         nar_hash.serialize(ProtocolVersion::default(), &mut nar_hash_bytes);
 
-        let (remainder, nar_hash_roundtrip) =
-            NarHash::deserialize(ProtocolVersion::default(), nar_hash_bytes.as_ref()).unwrap();
+        let (remainder, nar_hash_roundtrip) = NarHash::deserialize(ProtocolVersion::default())
+            .parse(nar_hash_bytes.as_ref())
+            .unwrap();
 
         assert!(
             remainder.is_empty(),

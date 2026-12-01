@@ -1,7 +1,10 @@
-use nom::IResult;
+use std::{cmp::min, io::Read};
 
-use crate::wire::{NixDeserialize, ProtocolVersion};
+use nom::{IResult, Parser as _};
 
+use crate::wire::{self, NixDeserialize, ProtocolVersion};
+
+#[derive(Debug)]
 pub struct Nar {
     pub bytes: Vec<u8>,
 }
@@ -13,124 +16,124 @@ impl From<Vec<u8>> for Nar {
 }
 
 impl<'a> NixDeserialize<'a> for Nar {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let orig_input = input;
-        let (input, header) = String::deserialize(protocol_version, input)?;
-        assert_eq!(header, "nix-archive-1");
-        let (input, _nix_obj) = deserialize_nar_obj(protocol_version, input)?;
+    type Error = nom::error::Error<&'a [u8]>;
 
-        Ok((
-            input,
-            Nar {
-                bytes: Vec::from(&orig_input[0..orig_input.len() - input.len()]),
-            },
+    fn deserialize(
+        protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        nom::combinator::recognize(move |input| {
+            let (input, _) = wire::bytes::tag(&b"nix-archive-1"[..]).parse(input)?;
+            deserialize_nar_obj(protocol_version).parse(input)
+        })
+        .map(Vec::from)
+        .map(|bytes| Self { bytes })
+    }
+}
+
+fn deserialize_regular(_protocol_version: ProtocolVersion) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
+    move |input| {
+        let (input, _) = wire::bytes::tag(&b"type"[..]).parse(input)?;
+        let (input, _) = wire::bytes::tag(&b"regular"[..]).parse(input)?;
+        let (input, _) = nom::combinator::opt(|input| {
+            let (input, _) = wire::bytes::tag(&b"executable"[..]).parse(input)?;
+            wire::bytes::tag(&b""[..]).parse(input)
+        })
+        .parse(input)?;
+        let (input, _) = nom::branch::alt((
+            wire::bytes::tag(&b"content"[..]),
+            wire::bytes::tag(&b"contents"[..]),
         ))
-    }
-}
+        .parse(input)?;
 
-fn deserialize_regular<'a>(
-    protocol_version: ProtocolVersion,
-    input: &'a [u8],
-) -> IResult<&'a [u8], ()> {
-    let (input, tag) = String::deserialize(protocol_version, input)?;
-    if tag == "executable" {
-        let (input, _executable) = String::deserialize(protocol_version, input)?;
-
-        let (input, tag) = String::deserialize(protocol_version, input)?;
-        assert!(tag == "contents" || tag == "content", "tag was {}", tag);
-
-        let (input, _content) = String::deserialize(protocol_version, input)?;
+        let (input, _) = wire::bytes::with_bytes(nom::combinator::rest).parse(input)?;
 
         Ok((input, ()))
-    } else if tag == "content" || tag == "contents" {
-        let (input, _content) = String::deserialize(protocol_version, input)?;
+    }
+}
+
+fn deserialize_symlink(_protocol_version: ProtocolVersion) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
+    move |input| {
+        let (input, _) = wire::bytes::tag(&b"type"[..]).parse(input)?;
+        let (input, _) = wire::bytes::tag(&b"symlink"[..]).parse(input)?;
+        let (input, _) = wire::bytes::tag(&b"target"[..]).parse(input)?;
+        let (input, _) = wire::bytes::with_bytes(nom::combinator::rest).parse(input)?;
 
         Ok((input, ()))
-    } else {
-        panic!("unknown regular file field")
     }
 }
 
-fn deserialize_symlink<'a>(
+fn deserialize_directory(
     protocol_version: ProtocolVersion,
-    input: &'a [u8],
-) -> IResult<&'a [u8], ()> {
-    let (input, tag) = String::deserialize(protocol_version, input)?;
-    assert_eq!(tag, "target");
-    let (input, _target) = String::deserialize(protocol_version, input)?;
+) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
+    move |input| {
+        let (input, _) = wire::bytes::tag(&b"type"[..]).parse(input)?;
+        let (input, _) = wire::bytes::tag(&b"directory"[..]).parse(input)?;
 
-    Ok((input, ()))
-}
+        let (input, _) =
+            nom::multi::many0(deserialize_directory_entry(protocol_version)).parse(input)?;
 
-fn deserialize_directory<'a>(
-    protocol_version: ProtocolVersion,
-    input: &'a [u8],
-) -> IResult<&'a [u8], ()> {
-    let mut input_orig = input;
-    loop {
-        let (input, tag) = String::deserialize(protocol_version, input_orig)?;
-
-        if tag == "entry" {
-            let (input, _directory_entry) = deserialize_directory_entry(protocol_version, input)?;
-            input_orig = input;
-        } else {
-            break;
-        }
+        Ok((input, ()))
     }
-
-    Ok((input_orig, ()))
 }
 
-fn deserialize_directory_entry<'a>(
+fn deserialize_directory_entry(
     protocol_version: ProtocolVersion,
-    input: &'a [u8],
-) -> IResult<&'a [u8], ()> {
-    let (input, lparen) = String::deserialize(protocol_version, input)?;
-    assert_eq!(lparen, "(");
+) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
+    move |input| {
+        let (input, _) = wire::bytes::tag(&b"entry"[..]).parse(input)?;
 
-    let (input, tag) = String::deserialize(protocol_version, input)?;
-    assert_eq!(tag, "name");
+        let (input, _) = wire::bytes::tag(&b"("[..]).parse(input)?;
 
-    let (input, _name) = String::deserialize(protocol_version, input)?;
+        let (input, _) = wire::bytes::tag(&b"name"[..]).parse(input)?;
+        let (input, _name) = wire::bytes::with_bytes(nom::combinator::rest).parse(input)?;
 
-    let (input, tag) = String::deserialize(protocol_version, input)?;
-    assert_eq!(tag, "node");
+        let (input, _) = wire::bytes::tag(&b"node"[..]).parse(input)?;
+        let (input, _) = deserialize_nar_obj(protocol_version).parse(input)?;
 
-    let (input, _nar_obj) = deserialize_nar_obj(protocol_version, input)?;
-
-    let (input, rparen) = String::deserialize(protocol_version, input)?;
-    assert_eq!(rparen, ")");
-
-    Ok((input, ()))
+        let (input, _) = wire::bytes::tag(&b")"[..]).parse(input)?;
+        Ok((input, ()))
+    }
 }
 
 fn deserialize_nar_obj_inner<'a>(
     protocol_version: ProtocolVersion,
-    input: &'a [u8],
-) -> IResult<&'a [u8], ()> {
-    let (input, tag) = String::deserialize(protocol_version, input)?;
-    assert_eq!(tag, "type");
-
-    let (input, r#type) = String::deserialize(protocol_version, input)?;
-    match r#type.as_str() {
-        "regular" => deserialize_regular(protocol_version, input),
-        "symlink" => deserialize_symlink(protocol_version, input),
-        "directory" => deserialize_directory(protocol_version, input),
-        _ => panic!("invalid type"),
+) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
+    move |input| {
+        nom::branch::alt((
+            deserialize_regular(protocol_version),
+            deserialize_symlink(protocol_version),
+            deserialize_directory(protocol_version),
+        ))
+        .parse(input)
     }
 }
 
-fn deserialize_nar_obj<'a>(
-    protocol_version: ProtocolVersion,
-    input: &'a [u8],
-) -> IResult<&'a [u8], ()> {
-    let (input, lparen) = String::deserialize(protocol_version, input)?;
-    assert_eq!(lparen, "(");
+fn deserialize_nar_obj(protocol_version: ProtocolVersion) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
+    move |input| {
+        let (input, _) = wire::bytes::tag(&b"("[..]).parse(input)?;
+        let (input, _nar_obj) = deserialize_nar_obj_inner(protocol_version).parse(input)?;
+        let (input, _) = wire::bytes::tag(&b")"[..]).parse(input)?;
 
-    let (input, _nar_obj) = deserialize_nar_obj_inner(protocol_version, input)?;
+        Ok((input, ()))
+    }
+}
 
-    let (input, rparen) = String::deserialize(protocol_version, input)?;
-    assert_eq!(rparen, ")");
+#[cfg(test)]
+mod tests {
+    use pubsub_util::init_logger;
 
-    Ok((input, ()))
+    use super::*;
+
+    #[test]
+    fn deserialize() {
+        init_logger();
+        let data = include_bytes!("flake.nar");
+
+        let (input, nar) = Nar::deserialize(ProtocolVersion::default())
+            .parse(data)
+            .unwrap();
+
+        assert_eq!(data.len(), nar.bytes.len());
+        assert!(input.is_empty());
+    }
 }

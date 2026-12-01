@@ -6,12 +6,11 @@ use crate::wire::NixDeserialize;
 pub struct Size(u64);
 
 impl<'a> NixDeserialize<'a> for Size {
+    type Error = nom::error::Error<&'a [u8]>;
+
     fn deserialize(
         _protocol_version: super::ProtocolVersion,
-        input: &'a [u8],
-    ) -> nom::IResult<&'a [u8], Self> {
-        let (input, size) = nom::number::le_u64().parse(input)?;
-
-        Ok((input, Self(size)))
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        nom::number::le_u64().map(Self)
     }
 }

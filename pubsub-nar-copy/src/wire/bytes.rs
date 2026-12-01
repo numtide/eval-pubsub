@@ -1,10 +1,11 @@
 use std::{
+    cmp::min,
     marker::PhantomData,
     num::{NonZeroU64, NonZeroUsize},
 };
 
 use bytes::{BufMut, Bytes, BytesMut};
-use nom::{IResult, Mode as _, Parser as _, error::ParseError as _, number::Endianness};
+use nom::{Compare, IResult, Mode as _, Parser as _, error::ParseError as _, number::Endianness};
 
 use crate::wire::{NixDeserialize, NixSerialize, ProtocolVersion};
 
@@ -17,18 +18,43 @@ pub struct WithBytes<F> {
 
 pub fn with_bytes<I, O, E: nom::error::ParseError<I>, F>(
     parser: F,
-    padding: bool,
 ) -> impl nom::Parser<I, Output = O, Error = E>
 where
     F: nom::Parser<I, Error = E, Output = O>,
-    I: nom::Input<Item = u8>,
+    I: nom::Input<Item = u8> + std::fmt::Debug,
 {
-    WithBytes { parser, padding }
+    WithBytes {
+        parser,
+        padding: true,
+    }
+}
+
+pub fn with_bytes_unpadded<I, O, E: nom::error::ParseError<I>, F>(
+    parser: F,
+) -> impl nom::Parser<I, Output = O, Error = E>
+where
+    F: nom::Parser<I, Error = E, Output = O>,
+    I: nom::Input<Item = u8> + std::fmt::Debug,
+{
+    WithBytes {
+        parser,
+        padding: false,
+    }
+}
+
+pub fn tag<I, E: nom::error::ParseError<I>, T>(
+    string: T,
+) -> impl nom::Parser<I, Output = I, Error = E>
+where
+    I: nom::Input<Item = u8> + Compare<T> + std::fmt::Debug,
+    T: nom::Input<Item = u8> + Clone,
+{
+    with_bytes(nom::bytes::complete::tag(string))
 }
 
 impl<I, F> nom::Parser<I> for WithBytes<F>
 where
-    I: nom::Input<Item = u8>,
+    I: nom::Input<Item = u8> + std::fmt::Debug,
     F: nom::Parser<I>,
     F::Error: nom::error::ParseError<I>,
 {
@@ -39,6 +65,11 @@ where
     where
         OM: nom::OutputMode,
     {
+        // log::debug!(
+        //     "reading bytes from {:?}",
+        //     &input.take(min(20, input.input_len()))
+        // );
+
         let (i, mut size) = nom::number::u64(Endianness::Little).process::<nom::OutputM<
             nom::Emit,
             OM::Error,
@@ -58,85 +89,20 @@ where
         {
             Err(nom::Err::Incomplete(nom::Needed::Size(needed)))
         } else {
-            let (rest, i) = i.take_split(size as usize - padding as usize);
+            let (input, bytes) = i.take_split(size as usize - padding as usize);
 
-            let (input_inner, value) = self.parser.process::<OM>(i)?;
-            if input_inner.input_len() != 0 as usize {
+            let (unconsumed, value) = self.parser.process::<OM>(bytes)?;
+            if unconsumed.input_len() != 0 as usize {
                 return Err(nom::Err::Error(OM::Error::bind(|| {
                     <F as nom::Parser<I>>::Error::from_error_kind(
-                        input_inner,
-                        nom::error::ErrorKind::SeparatedList,
+                        unconsumed,
+                        nom::error::ErrorKind::Eof,
                     )
                 })));
             } else {
-                Ok((rest.take_from(padding as usize), value))
+                Ok((input.take_from(padding as usize), value))
             }
         }
-    }
-}
-
-fn deserialize_slice(
-    _protocol_version: ProtocolVersion,
-    input: &[u8],
-    padding: bool,
-) -> IResult<&[u8], &[u8]> {
-    let (input, size) = nom::number::u64(Endianness::Little).parse(input)?;
-    let padding = if padding { calculate_padding(size) } else { 0 };
-
-    let (input, bytes) = nom::bytes::take(size + padding).parse(input)?;
-
-    Ok((input, &bytes[0..size as usize]))
-}
-
-impl<'a> NixDeserialize<'a> for &'a [u8] {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        deserialize_slice(protocol_version, input, true)
-    }
-}
-
-impl<'a> NixDeserialize<'a> for BytesMut {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, vec) = <Vec<u8>>::deserialize(protocol_version, input)?;
-
-        Ok((input, BytesMut::from_iter(vec)))
-    }
-}
-
-impl<'a> NixDeserialize<'a> for Vec<u8> {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, slice) = deserialize_slice(protocol_version, input, true)?;
-        Ok((input, slice.to_owned()))
-    }
-}
-
-impl<'a> NixDeserialize<'a> for Bytes {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, bytes_mut) = BytesMut::deserialize(protocol_version, input)?;
-
-        Ok((input, bytes_mut.freeze()))
-    }
-}
-
-impl<'a> NixDeserialize<'a> for Unpadded<BytesMut> {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, vec) = <Unpadded<Vec<u8>>>::deserialize(protocol_version, input)?;
-
-        Ok((input, Unpadded(BytesMut::from_iter(vec.0))))
-    }
-}
-
-impl<'a> NixDeserialize<'a> for Unpadded<Vec<u8>> {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, slice) = deserialize_slice(protocol_version, input, false)?;
-        Ok((input, Unpadded(slice.to_owned())))
-    }
-}
-
-impl<'a> NixDeserialize<'a> for Unpadded<Bytes> {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, bytes_mut) = <Unpadded<BytesMut>>::deserialize(protocol_version, input)?;
-
-        Ok((input, Unpadded(bytes_mut.0.freeze())))
     }
 }
 
@@ -154,7 +120,6 @@ fn serialize_slice_u8(
     };
     bytes.reserve(size_of::<u64>() + size + padding as usize);
 
-    log::debug!("sending {size} bytes with {padding} bytes padding");
     bytes.put_u64_le(size as u64);
     bytes.put_slice(value);
     for _ in 0..padding {

@@ -1,5 +1,5 @@
 use bytes::BytesMut;
-use nom::IResult;
+use nom::Parser;
 
 use crate::{
     wire::ProtocolVersion,
@@ -7,13 +7,16 @@ use crate::{
 };
 
 impl<'a> NixDeserialize<'a> for String {
-    fn deserialize(
-        protocol_version: ProtocolVersion,
-        input: &'a [u8],
-    ) -> IResult<&'a [u8], String> {
-        let (input, bytes) = <Vec<u8>>::deserialize(protocol_version, input)?;
+    type Error = nom::error::Error<&'a [u8]>;
 
-        Ok((input, String::from_utf8(bytes).unwrap()))
+    fn deserialize(
+        _protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        wire::bytes::with_bytes(
+            nom::combinator::rest
+                .map(ToOwned::to_owned)
+                .map(|bytes| String::from_utf8(bytes).unwrap()),
+        )
     }
 }
 

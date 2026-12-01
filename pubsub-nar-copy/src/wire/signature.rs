@@ -1,5 +1,5 @@
 use bytes::{BufMut, Bytes, BytesMut};
-use nom::IResult;
+use nom::{IResult, Parser as _};
 use std::io::{Cursor, Read};
 
 use crate::wire::{self, NixDeserialize, NixSerialize, ProtocolVersion};
@@ -29,11 +29,11 @@ impl TryFrom<&str> for Signature {
     type Error = String;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        let mut value = value.split(':');
+        let mut value_split = value.split(':');
 
-        if let Some(name) = value.next() {
-            if let Some(sig) = value.next() {
-                if let None = value.next() {
+        if let Some(name) = value_split.next() {
+            if let Some(sig) = value_split.next() {
+                if let None = value_split.next() {
                     let sig = Cursor::new(sig);
                     let mut decoder = base64::read::DecoderReader::new(
                         sig,
@@ -53,7 +53,10 @@ impl TryFrom<&str> for Signature {
             }
         }
 
-        return Err("signature didn't have exactly two ':' delimited segments".to_owned());
+        return Err(format!(
+            "signature didn't have exactly two ':' delimited segments {}",
+            value
+        ));
     }
 }
 
@@ -97,13 +100,13 @@ impl Signature {
 }
 
 impl<'a> NixDeserialize<'a> for Signature {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, string) = String::deserialize(protocol_version, input)?;
+    type Error = nom::error::Error<&'a [u8]>;
 
-        Ok((
-            input,
-            Self::try_from(string.as_str()).expect("invalid signature"),
-        ))
+    fn deserialize(
+        protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        String::deserialize(protocol_version)
+            .map(|string| Self::try_from(string.as_str()).expect("invalid signature"))
     }
 }
 impl NixSerialize for Signature {
@@ -117,7 +120,7 @@ impl NixSerialize for Signature {
         std::io::copy(&mut Cursor::new(&self.signature), &mut encoder).unwrap();
         let output = encoder.finish().unwrap();
 
-        &output.into_inner().serialize(protocol_version, bytes);
+        output.into_inner().serialize(protocol_version, bytes);
     }
 }
 
@@ -136,8 +139,9 @@ mod tests {
 
         signature.serialize(ProtocolVersion::default(), &mut signature_bytes);
 
-        let (remainder, signature_roundtrip) =
-            Signature::deserialize(ProtocolVersion::default(), &signature_bytes).unwrap();
+        let (remainder, signature_roundtrip) = Signature::deserialize(ProtocolVersion::default())
+            .parse(&signature_bytes)
+            .unwrap();
 
         assert!(
             remainder.is_empty(),

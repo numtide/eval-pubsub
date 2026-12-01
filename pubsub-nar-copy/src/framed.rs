@@ -1,4 +1,5 @@
 use bytes::{Buf, BytesMut};
+use nom::Parser as _;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use crate::wire::{NixDeserialize, NixSerialize, ProtocolVersion};
@@ -8,7 +9,7 @@ pub enum Error {
     #[error("encountered an IO error {0:?}")]
     Io(#[from] std::io::Error),
     #[error("encountered a unrecoverable Nom failure")]
-    NomFailure,
+    NomFailure(#[from] nom::Err<nom::error::Error<Vec<u8>>>),
 }
 
 pub struct FramedNixWriter<W> {
@@ -76,25 +77,35 @@ where
             self.reader.read_buf(&mut self.read_buffer).await?;
         }
 
-        Ok(self.read_buffer.get_u64_le())
+        let res = self.read_buffer.get_u64_le();
+        log::debug!("buffer: {:?}", self.read_buffer);
+        Ok(res)
     }
 
     pub async fn nom_read<A>(&mut self, protocol_version: ProtocolVersion) -> Result<A, Error>
     where
-        A: for<'a> NixDeserialize<'a> + Sized,
+        A: for<'a> NixDeserialize<'a, Error = nom::error::Error<&'a [u8]>>
+            + Sized
+            + std::fmt::Debug,
     {
         loop {
-            match A::deserialize(protocol_version, &self.read_buffer) {
+            let res = A::deserialize(protocol_version)
+                .parse(&self.read_buffer)
+                .map_err(|err| err.to_owned());
+            match res {
                 Ok((input, ok)) => {
-                    let length = input.len();
-                    let _ = self.read_buffer.split_to(self.read_buffer.len() - length);
+                    let _ = self
+                        .read_buffer
+                        .split_to(self.read_buffer.len() - input.len());
                     break Ok(ok);
                 }
                 Err(nom::Err::Incomplete(_)) => {
                     let _ = self.reader.read_buf(&mut self.read_buffer).await?;
                 }
-                Err(nom::Err::Error(_error)) => break Err(Error::NomFailure),
-                Err(nom::Err::Failure(_failure)) => break Err(Error::NomFailure),
+                Err(err @ nom::Err::Error(_)) => break Err(Error::NomFailure(err)),
+                Err(err @ nom::Err::Failure(_)) => {
+                    break Err(Error::NomFailure(err));
+                }
             }
         }
     }

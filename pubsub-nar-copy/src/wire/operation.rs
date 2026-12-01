@@ -122,10 +122,12 @@ impl From<Operation> for u64 {
 }
 
 impl<'a> NixDeserialize<'a> for Operation {
-    fn deserialize(_protocol_version: ProtocolVersion, input: &[u8]) -> IResult<&[u8], Self> {
-        let (input, operation) = nom::number::u64(Endianness::Little).parse(input)?;
+    type Error = nom::error::Error<&'a [u8]>;
 
-        Ok((input, TryFrom::try_from(operation).unwrap()))
+    fn deserialize(
+        _protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        nom::number::u64(Endianness::Little).map(|operation| TryFrom::try_from(operation).unwrap())
     }
 }
 

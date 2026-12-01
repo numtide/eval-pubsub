@@ -70,10 +70,12 @@ impl ProtocolVersion {
 }
 
 impl<'a> NixDeserialize<'a> for ProtocolVersion {
-    fn deserialize(_protocol_version: ProtocolVersion, input: &[u8]) -> IResult<&[u8], Self> {
-        let (input, major_minor) = nom::number::u64(Endianness::Little).parse(input)?;
+    type Error = nom::error::Error<&'a [u8]>;
 
-        Ok((input, Self::try_from(major_minor).unwrap()))
+    fn deserialize(
+        _protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        nom::number::u64(Endianness::Little).map(|major_minor| Self::try_from(major_minor).unwrap())
     }
 }
 

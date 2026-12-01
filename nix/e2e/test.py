@@ -26,17 +26,18 @@ try:
     with subtest("pending filter works"):
         jobs = list_jobs(0, 100, "pending")
         print(jobs)
-        assert len(jobs) == 1
-        assert jobs[0]["job"]["uuid"] == job_uuid_pre
+        print(job_uuid_pre)
+        assert len(jobs) == 1, f"returned {len(jobs)} instead of 1"
+        assert jobs[0]["job"]["uuid"] == job_uuid_pre, f"wrong UUID, got {jobs[0]['job']['uuid']} instead of {job_uuid_pre}"
 
         jobs = list_jobs(0, 100, "picked")
-        assert len(jobs) == 0
+        assert len(jobs) == 0, f"returned {len(jobs)} instead of 0"
 
         jobs = list_jobs(0, 100, "failure")
-        assert len(jobs) == 0
+        assert len(jobs) == 0, f"returned {len(jobs)} instead of 0"
 
         jobs = list_jobs(0, 100, "success")
-        assert len(jobs) == 0
+        assert len(jobs) == 0, f"returned {len(jobs)} instead of 0"
 
     builder.start_job("pubsub-builder.service")
     builder.wait_for_unit("pubsub-builder.service")

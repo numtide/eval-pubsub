@@ -43,10 +43,12 @@ impl NixSerialize for Trust {
 }
 
 impl<'a> NixDeserialize<'a> for Trust {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, trust) = nom::number::le_u64().parse(input)?;
+    type Error = nom::error::Error<&'a [u8]>;
 
-        Ok((input, Self::try_from(trust).unwrap()))
+    fn deserialize(
+        _protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        nom::number::le_u64().map(|trust| Self::try_from(trust).unwrap())
     }
 }
 
@@ -62,8 +64,9 @@ mod tests {
 
         trust.serialize(ProtocolVersion::default(), &mut trust_bytes);
 
-        let (_, trust_roundtrip) =
-            Trust::deserialize(ProtocolVersion::default(), trust_bytes.as_ref()).unwrap();
+        let (_, trust_roundtrip) = Trust::deserialize(ProtocolVersion::default())
+            .parse(trust_bytes.as_ref())
+            .unwrap();
 
         assert_eq!(trust_roundtrip, trust);
     }

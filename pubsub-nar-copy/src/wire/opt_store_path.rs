@@ -1,5 +1,5 @@
 use bytes::{BufMut, BytesMut};
-use nom::IResult;
+use nom::{IResult, Parser as _};
 
 use crate::wire::{self, NixDeserialize, NixSerialize, ProtocolVersion, StorePath};
 
@@ -39,16 +39,18 @@ impl From<OptStorePath> for Option<String> {
 }
 
 impl<'a> NixDeserialize<'a> for OptStorePath {
-    fn deserialize(protocol_version: ProtocolVersion, input: &'a [u8]) -> IResult<&'a [u8], Self> {
-        let (input, string) = String::deserialize(protocol_version, input)?;
-        if string.is_empty() {
-            Ok((input, OptStorePath::Nothing))
-        } else {
-            Ok((
-                input,
-                OptStorePath::StorePath(string.as_str().try_into().unwrap()),
-            ))
-        }
+    type Error = nom::error::Error<&'a [u8]>;
+
+    fn deserialize(
+        protocol_version: ProtocolVersion,
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+        String::deserialize(protocol_version).map(|string| {
+            if string.is_empty() {
+                OptStorePath::Nothing
+            } else {
+                OptStorePath::StorePath(string.as_str().try_into().unwrap())
+            }
+        })
     }
 }
 
