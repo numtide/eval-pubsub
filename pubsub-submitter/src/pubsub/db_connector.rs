@@ -20,7 +20,7 @@ use diesel_async::{
 };
 use diesel_migrations::MigrationHarness as _;
 use itertools::Itertools;
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock};
 use tokio_postgres::{Client, NoTls};
 use tokio_stream::StreamExt as _;
 use uuid::Uuid;
@@ -520,6 +520,7 @@ pub enum DoContinue<T> {
 
 pub async fn listen<F, T>(
     conn: &mut Object<AsyncPgConnection>,
+    listening: Option<Arc<Notify>>,
     mut callback: F,
 ) -> Result<(), SubmitterError>
 where
@@ -534,6 +535,9 @@ where
         .map_err(Into::<SubmitterError>::into)?;
 
     let mut notifs = std::pin::pin!(conn.notifications_stream());
+    if let Some(listening) = listening {
+        listening.notify_one();
+    }
 
     log::debug!("pg_listen on channel {}", channel);
 

@@ -115,6 +115,7 @@ impl PubSub for PubSubService {
         let mut conn_notifs = self.db_connector.get().await.through()?;
         let builder_uuid = get_uuid_from_request(&request)?;
         self.check_registered(&mut conn, builder_uuid).await?;
+        let listening = Arc::new(Notify::new());
 
         let (tx, rx) = mpsc::channel(1);
 
@@ -122,12 +123,14 @@ impl PubSub for PubSubService {
 
         {
             let tx = tx.clone();
+            let listening = listening.clone();
             self.job_set
                 .spawn(
                     "list_jobs",
                     async move {
                         db_connector::listen(
                             &mut conn_notifs,
+                            Some(listening),
                             async move |pending_job: PendingJobNotification| {
                                 match db_connector::get_job(
                                     &mut conn_listener,
@@ -162,6 +165,8 @@ impl PubSub for PubSubService {
                 )
                 .await
         };
+
+        listening.notified().await;
 
         let pending_jobs = db_connector::get_pending_jobs(&mut conn).await?;
 
@@ -415,6 +420,7 @@ impl PubSubClient for PubSubService {
                             started_backfill.notify_one();
                             db_connector::listen(
                                 &mut conn_notifs,
+                                None,
                                 async move |job_output_notification: JobOutputNotification| {
                                     done_with_backfill.notified().await;
                                     if job_output_notification.job_uuid == job_uuid {
@@ -506,10 +512,12 @@ impl PubSubClient for PubSubService {
         let conn_listener = self.db_connector.get().await?;
         let mut conn_notifs = self.db_connector.get().await?;
         let (tx, rx) = mpsc::channel(1);
+        let listening = Arc::new(Notify::new());
 
         log::info!("client waiting for job with UUID {}", job_uuid);
 
         {
+            let listening = listening.clone();
             let tx = tx.clone();
             let mut conn = conn_listener;
             self.job_set.spawn(
@@ -517,6 +525,7 @@ impl PubSubClient for PubSubService {
                 async move {
                     db_connector::listen(
                         &mut conn_notifs,
+                        Some(listening),
                         async move |concluded_job_notification: ConcludedJobNotification| {
                             if concluded_job_notification.job_uuid == job_uuid {
                                 let concluded_job =
@@ -552,6 +561,8 @@ impl PubSubClient for PubSubService {
             )
             .await
         };
+
+        listening.notified().await;
 
         let already_concluded_job = db_connector::get_concluded_job(&mut conn, job_uuid)
             .await
