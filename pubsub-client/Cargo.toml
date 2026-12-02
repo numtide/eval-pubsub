@@ -17,4 +17,3 @@ serde_json = "1.0"
 tokio-util = { version = "*", features = ["io", "io-util"] }
 log = "0.4"
 derive-where = "1.7"
-tempfile = "3.3.0"

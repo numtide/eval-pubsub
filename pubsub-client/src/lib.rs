@@ -1,5 +1,4 @@
 pub mod error;
-mod gather_flake_inputs;
 
 use std::{
     collections::HashSet,
@@ -10,7 +9,7 @@ use std::{
 
 use derive_where::derive_where;
 use futures::{Stream, StreamExt as _};
-use pubsub_nar_copy::{nix_client::NixClient, wire};
+use pubsub_nar_copy::{nix_client::NixClient, nix_flake, wire};
 use pubsub_proto::pubsub::{
     client::{self as client, pub_sub_client_client::PubSubClientClient},
     common,
@@ -133,28 +132,26 @@ impl EvalJob {
     {
         match self {
             Self::Flake { flake_ref, attrs } => {
-                let (store_path, nar_hash) = gather_flake_inputs::resolve_flake_ref(&flake_ref)
+                let (store_path, nar_hash) =
+                    nix_flake::resolve_flake_ref(&flake_ref).await.unwrap();
+
+                let mut inputs = nix_flake::gather_flake_inputs(&store_path, &nar_hash)
                     .await
                     .unwrap();
-
-                log::info!("resolved {} to {}", flake_ref, store_path);
 
                 let eval_job = common::EvalJob {
                     r#type: Some(common::eval_job::Type::Flake(common::eval_job::Flake {
                         store_path: store_path.to_string(),
                         attrs,
+                        inputs: inputs.iter().map(wire::StorePath::to_string).collect(),
                     })),
                 };
 
-                let mut closure = gather_flake_inputs::gather_flake_inputs(&store_path, &nar_hash)
-                    .await
-                    .unwrap();
+                log::info!("gathered {} inputs for {}", inputs.len(), flake_ref);
 
-                log::info!("gathered {} inputs for {}", closure.len(), flake_ref);
+                inputs.push(store_path);
 
-                closure.push(store_path);
-
-                Ok((eval_job, closure))
+                Ok((eval_job, inputs))
             }
         }
     }

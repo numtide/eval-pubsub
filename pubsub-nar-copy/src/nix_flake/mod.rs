@@ -1,9 +1,12 @@
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::{io::Write, process::Stdio};
 
 use std::process::Command;
 
-use pubsub_nar_copy::wire::{NarHash, StorePath};
+use serde::Deserialize;
+
+use crate::wire::{NarHash, StorePath};
 
 pub async fn resolve_flake_ref<S>(flake_ref: S) -> Result<(StorePath, NarHash), ()>
 where
@@ -36,49 +39,60 @@ where
     let nar_hash: String = serde_json::from_value(nar_hash).unwrap();
     let nar_hash = NarHash::from_sri(nar_hash);
 
+    log::info!("resolved {} to {}", flake_ref.as_ref(), store_path);
+
     Ok((store_path, nar_hash))
+}
+
+#[derive(Deserialize, Clone)]
+struct FlakeArchive {
+    inputs: HashMap<String, Box<FlakeArchive>>,
+    path: String,
 }
 
 pub async fn gather_flake_inputs(
     store_path: &StorePath,
     nar_hash: &NarHash,
 ) -> Result<Vec<StorePath>, std::io::Error> {
-    let mut file = tempfile::NamedTempFile::new()?;
+    log::debug!("gathering flake inputs of flake {}", store_path);
 
-    write!(
-        file,
-        include_str!("./nix_expr.nix"),
-        store_path.to_string(),
-        nar_hash.to_sri()
-    )?;
-    file.flush()?;
+    // let mut file = tempfile::NamedTempFile::new()?;
+
+    // write!(
+    //     file,
+    //     include_str!("./nix_expr.nix"),
+    //     store_path.to_string(),
+    //     nar_hash.to_sri()
+    // )?;
+    // file.flush()?;
 
     let mut child = Command::new("nix")
         .args(&[
             "--extra-experimental-features",
             "nix-command flakes",
-            "eval",
+            "flake",
+            "archive",
             "--json",
-            "--file",
         ])
-        .arg(file.path())
+        .arg(store_path.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
         .unwrap();
 
-    let mut stdout = child.stdout.take().expect("stdout is piped");
-    let mut str = String::new();
-    stdout.read_to_string(&mut str).unwrap();
-    log::debug!("{:?}", str);
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let archive = serde_json::from_reader::<_, FlakeArchive>(stdout).unwrap();
 
-    let closure: Vec<StorePath> = serde_json::from_str::<Vec<String>>(str.as_str())
-        .unwrap()
-        .into_iter()
-        .map(StorePath::try_from)
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
+    let mut archives = vec![archive];
+    let mut closure: Vec<StorePath> = Vec::new();
+
+    while let Some(archive) = archives.pop() {
+        closure.push(archive.path.try_into().unwrap());
+        for input in archive.inputs {
+            archives.push(*input.1.clone())
+        }
+    }
 
     Ok(closure)
 }
@@ -97,7 +111,7 @@ mod tests {
         let (store_path, nar_hash) = resolve_flake_ref(flake_ref).await.unwrap();
 
         let flake_inputs = gather_flake_inputs(&store_path, &nar_hash).await.unwrap();
-        assert_eq!(flake_inputs.len(), 3);
+        assert_eq!(flake_inputs.len(), 4);
 
         Ok(())
     }
