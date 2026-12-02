@@ -129,7 +129,7 @@ mod test {
                 .unwrap();
         let path_info = UnkeyedValidPathInfo {
             deriver,
-            nar_hash: NarHash::new_from_base64("AmhLoypwXno60vijTiT5CzovprGfQuHb4RyjjUY5seA="),
+            nar_hash: NarHash::from_sri("sha256-AmhLoypwXno60vijTiT5CzovprGfQuHb4RyjjUY5seA="),
             references: vec![
                 "/nix/store/10dxp0qxqxxsyiljrh2kp0xqhz6arhcx-bash-5.3p15",
                 "/nix/store/36alc2mwna4nzf6djdj2hvh4w4r3cai5-curl-8.22.0",

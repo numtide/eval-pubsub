@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{Cursor, Write as _};
 
 use bytes::{BufMut as _, BytesMut};
 use nom::{IResult, Parser as _};
@@ -10,44 +10,49 @@ pub struct NarHash([u8; 32]);
 
 impl From<&NarHash> for String {
     fn from(value: &NarHash) -> Self {
-        base16::encode_lower(&value.0)
-    }
-}
-
-impl TryFrom<String> for NarHash {
-    type Error = String;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        TryFrom::try_from(&value)
-    }
-}
-
-impl TryFrom<&String> for NarHash {
-    type Error = String;
-
-    fn try_from(value: &String) -> Result<Self, Self::Error> {
-        let vec = base16::decode(value.as_str()).map_err(|err| err.to_string())?;
-        let array = vec.try_into().map_err(|err| format!("{:?}", err))?;
-        Ok(NarHash(array))
+        value.to_plain()
     }
 }
 
 impl NarHash {
-    pub fn new_from_base64<B>(hash: B) -> Self
+    pub fn from_plain<B>(hash: B) -> Result<Self, String>
     where
         B: AsRef<str>,
     {
+        let vec = base16::decode(hash.as_ref()).map_err(|err| err.to_string())?;
+        let array = vec.try_into().map_err(|err| format!("{:?}", err))?;
+        Ok(NarHash(array))
+    }
+
+    pub fn from_sri<B>(hash: B) -> Self
+    where
+        B: AsRef<str>,
+    {
+        let mut hash = hash.as_ref();
+        assert!(hash.starts_with("sha256-"));
+        hash = &hash[7..];
+
         let mut decoder = base64::read::DecoderReader::new(
-            Cursor::new(hash.as_ref()),
+            Cursor::new(hash),
             &base64::engine::general_purpose::STANDARD,
         );
         let mut hash = BytesMut::with_capacity(32).writer();
         std::io::copy(&mut decoder, &mut hash).unwrap();
         let hash = hash.into_inner();
 
-        println!("nar hash length {}", hash.len());
-
         Self(hash.as_ref().try_into().unwrap())
+    }
+
+    pub fn to_sri(&self) -> String {
+        let mut enc =
+            base64::write::EncoderStringWriter::new(&base64::engine::general_purpose::STANDARD);
+        enc.write_all(&self.0).unwrap();
+
+        format!("sha256-{}", enc.into_inner())
+    }
+
+    pub fn to_plain(&self) -> String {
+        base16::encode_lower(&self.0)
     }
 }
 
@@ -77,7 +82,7 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        let nar_hash = NarHash::new_from_base64("AmhLoypwXno60vijTiT5CzovprGfQuHb4RyjjUY5seA=");
+        let nar_hash = NarHash::from_sri("sha256-AmhLoypwXno60vijTiT5CzovprGfQuHb4RyjjUY5seA=");
 
         let mut nar_hash_bytes = BytesMut::new();
 

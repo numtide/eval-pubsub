@@ -11,7 +11,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::{
     nix_client::{self, NixClient},
-    wire::{self, ValidPathInfo},
+    wire::{self, NarHash, ValidPathInfo},
 };
 
 impl From<wire::ValidPathInfo> for nar_copy::NarInfo {
@@ -50,7 +50,7 @@ impl TryFrom<nar_copy::NarInfo> for wire::ValidPathInfo {
                     Some(deriver) => deriver.try_into().map_err(|e| format!("{}", e))?,
                     None => wire::OptStorePath::Nothing,
                 },
-                nar_hash: value.nar_hash.try_into()?,
+                nar_hash: NarHash::from_plain(value.nar_hash)?,
                 references: value
                     .reference
                     .into_iter()
