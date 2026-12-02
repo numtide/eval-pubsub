@@ -160,9 +160,8 @@ where
                 self.nix_socket_r.nom_read(self.protocol_version).await?,
             )),
             STDERR_NEXT => {
-                println!("STDERR_NEXT");
                 let msg: String = self.nix_socket_r.nom_read(self.protocol_version).await?;
-                println!("log: {}", msg);
+                log::info!("nix says: {}", msg);
                 Ok(true)
             }
             STDERR_READ => Err(Error::LogReadWrite()),
@@ -194,21 +193,15 @@ where
         store_path: &StorePath,
     ) -> Result<Option<UnkeyedValidPathInfo>, Error> {
         self.write_operation(&Operation::QueryPathInfo).await?;
-        log::debug!("wrote operation QueryPathInfo");
 
         self.nix_socket_w
             .write(self.protocol_version, store_path)
             .await?;
 
-        log::debug!("wrote store_path");
-
         self.flush().await?;
-        log::debug!("flushed");
 
         let success = self.nix_socket_r.get_u64_le().await?;
         let success: bool = success > 0;
-
-        log::debug!("got success");
 
         if success {
             let path_info: UnkeyedValidPathInfo =
