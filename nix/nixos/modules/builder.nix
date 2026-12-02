@@ -69,6 +69,9 @@ in
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
+      path = [
+        config.nix.package
+      ];
       environment = {
         HOME = "/var/lib/pubsub-builder";
         RUST_LOG = cfg.logLevel;

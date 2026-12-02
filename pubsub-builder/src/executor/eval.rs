@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::Path, process::Stdio};
 
-use pubsub_nar_copy::{nix_client::NixClient, wire};
+use pubsub_nar_copy::{nix_client::NixClient, nix_flake, wire};
 use pubsub_proto::pubsub as proto;
 use serde::Deserialize;
 use time::UtcDateTime;
@@ -76,29 +76,57 @@ impl TryFrom<NixEvalJobsLineWeak> for NixEvalJobsLine {
     }
 }
 
+async fn download_store_path(
+    executor: &mut Executor,
+    store_path: &wire::StorePath,
+) -> (wire::ValidPathInfo, wire::Nar) {
+    log::debug!("trying to download store path {}", store_path);
+
+    let mut nar = None;
+    for nar_copy_client in &mut executor.nar_copy_clients {
+        nar = nar_copy_client.download_nar(store_path.hash).await.unwrap();
+        if nar.is_some() {
+            break;
+        }
+    }
+
+    match nar {
+        Some((nar_info, nar)) => {
+            executor
+                .nix_client_pool
+                .get()
+                .await
+                .unwrap()
+                .add_to_store_nar(&nar_info, false, false, &nar)
+                .await
+                .unwrap();
+            (nar_info, nar)
+        }
+        None => panic!("couldn't download nar"),
+    }
+}
+
 async fn fetch_inputs_for_eval_job(executor: &mut Executor, eval_job: &proto::common::EvalJob) {
     match eval_job.r#type.as_ref().unwrap() {
         proto::common::eval_job::Type::Flake(flake) => {
             let store_path = wire::StorePath::try_from(flake.store_path.clone()).unwrap();
 
-            let mut nar = None;
-            for nar_copy_client in &mut executor.nar_copy_clients {
-                nar = nar_copy_client.download_nar(store_path.hash).await.unwrap();
-                if nar.is_some() {
-                    break;
-                }
-            }
+            let (nar_info, nar) = download_store_path(executor, &store_path).await;
+            executor
+                .nix_client_pool
+                .get()
+                .await
+                .unwrap()
+                .add_to_store_nar(&nar_info, false, false, &nar)
+                .await
+                .unwrap();
 
-            match nar {
-                Some((nar_info, nar)) => executor
-                    .nix_client_pool
-                    .get()
-                    .await
-                    .unwrap()
-                    .add_to_store_nar(&nar_info, false, false, &nar)
-                    .await
-                    .unwrap(),
-                None => {}
+            for input in &flake.inputs {
+                download_store_path(
+                    executor,
+                    &wire::StorePath::try_from(input.as_str()).unwrap(),
+                )
+                .await;
             }
         }
     }

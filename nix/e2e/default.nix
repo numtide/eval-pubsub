@@ -128,6 +128,8 @@ pkgs.testers.runNixOSTest {
     __jq = "${lib.getExe pkgs.jq}"
     __submit_job = "${submitJob}"
     __hello_drv_path = "${helloDrvPath}"
+    __flake_path =  "${flake}"
+    __subflake_path = "${subflake}"
 
     ${builtins.readFile ./test.py}
   '';
