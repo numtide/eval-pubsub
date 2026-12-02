@@ -65,6 +65,7 @@
               libpq
               nix-eval-jobs
               postgresql_18
+              xxd
             ];
           };
         };
