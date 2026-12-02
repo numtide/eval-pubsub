@@ -55,9 +55,9 @@ try:
         builders = list(map(json.loads, builders.splitlines()[1:]))
 
         print("registered builders:")
-        for builder in builders:
-            uuid = builder["information"]["uuid"]
-            active = builder["active"]
+        for builder_obj in builders:
+            uuid = builder_obj["information"]["uuid"]
+            active = builder_obj["active"]
             print(f"- {uuid} -> {active}")
 
         assert builders[0]["information"]["uuid"] == builder_uuid, "builder UUID doesn't match expected value"
