@@ -7,6 +7,7 @@ use diesel::{
     prelude::Insertable,
     serialize::{IsNull, ToSql},
 };
+use pubsub_nar_copy::wire;
 use time::UtcDateTime;
 use uuid::Uuid;
 
@@ -130,6 +131,7 @@ pub struct EvalJob {
     pub type_: EvalJobType,
     pub store_path: Option<String>,
     pub attrs: Option<Vec<Option<String>>>,
+    pub flake_inputs: Option<Vec<Option<String>>>,
 }
 
 impl From<models::Job> for EvalJob {
@@ -139,13 +141,25 @@ impl From<models::Job> for EvalJob {
                 job_id,
                 anonymous_job:
                     models::AnonymousJob::EvalJob {
-                        eval_job: models::EvalJob::Flake { store_path, attrs },
+                        eval_job:
+                            models::EvalJob::Flake {
+                                store_path,
+                                attrs,
+                                inputs,
+                            },
                     },
             } => EvalJob {
                 id: job_id,
                 type_: EvalJobType::Flake,
                 store_path: Some(store_path),
                 attrs: Some(attrs.into_iter().map(Some).collect()),
+                flake_inputs: Some(
+                    inputs
+                        .into_iter()
+                        .map(|store_path| store_path.to_string())
+                        .map(Some)
+                        .collect(),
+                ),
             },
             _ => panic!("database doesn't support non-flake non-eval jobs currently"),
         }
@@ -162,6 +176,7 @@ impl TryFrom<EvalJob> for models::Job {
                 type_: EvalJobType::Flake,
                 store_path,
                 attrs,
+                flake_inputs,
             } => Ok(models::Job {
                 job_id: id,
                 anonymous_job: models::AnonymousJob::EvalJob {
@@ -172,6 +187,15 @@ impl TryFrom<EvalJob> for models::Job {
                             .into_iter()
                             .collect::<Option<_>>()
                             .ok_or(())?,
+                        inputs: flake_inputs
+                            .ok_or(())?
+                            .into_iter()
+                            .collect::<Option<Vec<_>>>()
+                            .ok_or(())?
+                            .into_iter()
+                            .map(wire::StorePath::try_from)
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|_| ())?,
                     },
                 },
             }),
@@ -187,6 +211,8 @@ pub struct EvalJobWithStatus {
     pub r#type: String,
     #[diesel(sql_type = diesel::sql_types::Text)]
     pub store_path: String,
+    #[diesel(sql_type = diesel::sql_types::Array<diesel::sql_types::Text>)]
+    pub flake_inputs: Vec<String>,
     #[diesel(sql_type = diesel::sql_types::Array<diesel::sql_types::Text>)]
     pub attrs: Vec<String>,
     #[diesel(sql_type = diesel::sql_types::Bool)]
@@ -214,6 +240,12 @@ impl TryFrom<EvalJobWithStatus> for models::JobWithStatus {
                         "flake" => models::EvalJob::Flake {
                             store_path: value.store_path,
                             attrs: value.attrs,
+                            inputs: value
+                                .flake_inputs
+                                .into_iter()
+                                .map(wire::StorePath::try_from)
+                                .collect::<Result<Vec<_>, _>>()
+                                .map_err(|_| ())?,
                         },
                         _ => Err(())?,
                     },

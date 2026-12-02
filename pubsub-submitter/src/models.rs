@@ -1,3 +1,4 @@
+use pubsub_nar_copy::wire;
 use pubsub_proto::pubsub as proto;
 use uuid::Uuid;
 
@@ -16,6 +17,7 @@ pub enum EvalJob {
     Flake {
         store_path: String,
         attrs: Vec<String>,
+        inputs: Vec<wire::StorePath>,
     },
 }
 
@@ -136,11 +138,12 @@ impl From<JobWithStatus> for proto::common::JobWithStatus {
 }
 
 impl EvalJob {
-    pub fn new_flake<S1, S2, I>(store_path: S1, attrs: I) -> Self
+    pub fn new_flake<S1, S2, I1, I2>(store_path: S1, attrs: I1, inputs: I2) -> Self
     where
         S1: AsRef<str>,
         S2: AsRef<str>,
-        I: IntoIterator<Item = S2>,
+        I1: IntoIterator<Item = S2>,
+        I2: IntoIterator<Item = wire::StorePath>,
     {
         Self::Flake {
             store_path: store_path.as_ref().to_owned(),
@@ -148,6 +151,7 @@ impl EvalJob {
                 .into_iter()
                 .map(|str| str.as_ref().to_owned())
                 .collect(),
+            inputs: inputs.into_iter().collect(),
         }
     }
 }
@@ -157,13 +161,14 @@ impl AnonymousJob {
         Self::EvalJob { eval_job }
     }
 
-    pub fn new_eval_job_flake<S1, S2, I>(flake_ref: S1, attrs: I) -> Self
+    pub fn new_eval_job_flake<S1, S2, I1, I2>(flake_ref: S1, attrs: I1, inputs: I2) -> Self
     where
         S1: AsRef<str>,
         S2: AsRef<str>,
-        I: IntoIterator<Item = S2>,
+        I1: IntoIterator<Item = S2>,
+        I2: IntoIterator<Item = wire::StorePath>,
     {
-        Self::new_eval_job(EvalJob::new_flake(flake_ref, attrs))
+        Self::new_eval_job(EvalJob::new_flake(flake_ref, attrs, inputs))
     }
 
     pub fn new_build_job<S>(derivation: S) -> Self
@@ -184,15 +189,16 @@ impl Job {
         }
     }
 
-    pub fn new_eval_job_flake<S1, S2, I>(flake_ref: S1, attrs: I) -> Self
+    pub fn new_eval_job_flake<S1, S2, I1, I2>(flake_ref: S1, attrs: I1, inputs: I2) -> Self
     where
         S1: AsRef<str>,
         S2: AsRef<str>,
-        I: IntoIterator<Item = S2>,
+        I1: IntoIterator<Item = S2>,
+        I2: IntoIterator<Item = wire::StorePath>,
     {
         Self {
             job_id: Uuid::new_v4(),
-            anonymous_job: AnonymousJob::new_eval_job_flake(flake_ref, attrs),
+            anonymous_job: AnonymousJob::new_eval_job_flake(flake_ref, attrs, inputs),
         }
     }
 
@@ -215,6 +221,7 @@ impl Job {
 }
 
 pub mod proto_conversion {
+    use pubsub_nar_copy::wire;
     use pubsub_proto::pubsub as proto;
 
     use crate::error::ProtocolError;
@@ -222,9 +229,20 @@ pub mod proto_conversion {
     impl From<super::EvalJob> for proto::common::EvalJob {
         fn from(value: super::EvalJob) -> Self {
             match value {
-                super::EvalJob::Flake { store_path, attrs } => proto::common::EvalJob {
+                super::EvalJob::Flake {
+                    store_path,
+                    attrs,
+                    inputs,
+                } => proto::common::EvalJob {
                     r#type: Some(proto::common::eval_job::Type::Flake(
-                        proto::common::eval_job::Flake { store_path, attrs },
+                        proto::common::eval_job::Flake {
+                            store_path,
+                            attrs,
+                            inputs: inputs
+                                .into_iter()
+                                .map(|store_path| store_path.to_string())
+                                .collect(),
+                        },
                     )),
                 },
             }
@@ -239,7 +257,16 @@ pub mod proto_conversion {
                 Some(proto::common::eval_job::Type::Flake(proto::common::eval_job::Flake {
                     store_path,
                     attrs,
-                })) => Ok(super::EvalJob::Flake { store_path, attrs }),
+                    inputs,
+                })) => Ok(super::EvalJob::Flake {
+                    store_path,
+                    attrs,
+                    inputs: inputs
+                        .into_iter()
+                        .map(|store_path| store_path.try_into())
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|err: String| ProtocolError::field_invalid(&["inputs"], err))?,
+                }),
                 None => Err(ProtocolError::field_missing(&["type"])),
             }
         }

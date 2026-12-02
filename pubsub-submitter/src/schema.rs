@@ -34,6 +34,7 @@ diesel::table! {
         type_ -> EvalJobType,
         store_path -> Nullable<Text>,
         attrs -> Nullable<Array<Nullable<Text>>>,
+        flake_inputs -> Nullable<Array<Nullable<Text>>>,
     }
 }
 

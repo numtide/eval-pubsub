@@ -24,6 +24,8 @@ where
 pub enum ProtocolError {
     #[error("field {field:?} missing")]
     FieldMissing { field: Vec<String> },
+    #[error("field {field:?} contains invalid data: {message}")]
+    FieldInvalid { field: Vec<String>, message: String },
     #[error("metadata {metadata:?} missing")]
     MetadataMissing { metadata: String },
     #[error("metadata {metadata:?} invalid")]
@@ -41,6 +43,17 @@ impl ProtocolError {
                 .iter()
                 .map(|x| x.as_ref().to_owned())
                 .collect(),
+        }
+    }
+
+    pub fn field_invalid<'a, S1, S2>(field: &'a [S1], message: S2) -> Self
+    where
+        S1: AsRef<str>,
+        S2: Into<String>,
+    {
+        Self::FieldInvalid {
+            field: field.into_iter().map(|x| x.as_ref().into()).collect(),
+            message: message.into(),
         }
     }
 
@@ -128,6 +141,10 @@ impl From<ProtocolError> for tonic::Status {
             ProtocolError::FieldMissing { field: _ } => {
                 tonic::Status::invalid_argument(value.to_string())
             }
+            ProtocolError::FieldInvalid {
+                field: _,
+                message: _,
+            } => tonic::Status::invalid_argument(value.to_string()),
             ProtocolError::MetadataMissing { metadata: _ } => {
                 tonic::Status::invalid_argument(value.to_string())
             }

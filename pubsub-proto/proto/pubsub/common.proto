@@ -12,6 +12,7 @@ message EvalJob {
   message Flake {
     string store_path = 1;
     repeated string attrs = 2;
+    repeated string inputs = 3;
   }
 
   oneof type {
