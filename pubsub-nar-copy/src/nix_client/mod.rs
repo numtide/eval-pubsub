@@ -221,8 +221,8 @@ where
 
         self.flush().await?;
 
-        let decoder: Nar = self.nix_socket_r.nom_read(self.protocol_version).await?;
-        Ok(decoder)
+        let nar: Nar = self.nix_socket_r.nar_read().await?;
+        Ok(nar)
     }
 
     pub async fn add_to_store_nar(

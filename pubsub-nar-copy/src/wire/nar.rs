@@ -15,107 +15,177 @@ impl From<Vec<u8>> for Nar {
     }
 }
 
-impl<'a> NixDeserialize<'a> for Nar {
-    type Error = nom::error::Error<&'a [u8]>;
-
-    fn deserialize(
-        protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
-        nom::combinator::recognize(move |input| {
-            let (input, _) = wire::bytes::tag(&b"nix-archive-1"[..]).parse(input)?;
-            deserialize_nar_obj(protocol_version).parse(input)
-        })
-        .map(Vec::from)
-        .map(|bytes| Self { bytes })
-    }
+pub struct NarDeserializer {
+    cursor: usize,
+    stack: Vec<NarParserStep>,
 }
 
-fn deserialize_regular(_protocol_version: ProtocolVersion) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
-    move |input| {
-        let (input, _) = wire::bytes::tag(&b"type"[..]).parse(input)?;
-        let (input, _) = wire::bytes::tag(&b"regular"[..]).parse(input)?;
-        let (input, _) = nom::combinator::opt(|input| {
-            let (input, _) = wire::bytes::tag(&b"executable"[..]).parse(input)?;
-            wire::bytes::tag(&b""[..]).parse(input)
-        })
-        .parse(input)?;
-        let (input, _) = nom::branch::alt((
-            wire::bytes::tag(&b"content"[..]),
-            wire::bytes::tag(&b"contents"[..]),
+impl NarDeserializer {
+    pub fn new() -> Self {
+        Self {
+            cursor: 0,
+            stack: vec![NarParserStep::Nar],
+        }
+    }
+
+    pub fn parse<'a>(
+        &mut self,
+        data: &'a [u8],
+    ) -> nom::IResult<&'a [u8], Nar, nom::error::Error<&'a [u8]>> {
+        while !self.stack.is_empty() {
+            let (remainder, _) = advance(&mut self.stack, &data[self.cursor..])?;
+            self.cursor = data.len() - remainder.len();
+        }
+
+        Ok((
+            &data[self.cursor..],
+            Nar {
+                bytes: Vec::from(&data[0..self.cursor]),
+            },
         ))
-        .parse(input)?;
-
-        let (input, _) = wire::bytes::with_bytes(nom::combinator::rest).parse(input)?;
-
-        Ok((input, ()))
     }
 }
 
-fn deserialize_symlink(_protocol_version: ProtocolVersion) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
-    move |input| {
-        let (input, _) = wire::bytes::tag(&b"type"[..]).parse(input)?;
-        let (input, _) = wire::bytes::tag(&b"symlink"[..]).parse(input)?;
-        let (input, _) = wire::bytes::tag(&b"target"[..]).parse(input)?;
-        let (input, _) = wire::bytes::with_bytes(nom::combinator::rest).parse(input)?;
+#[derive(Debug, Copy, Clone)]
+pub enum NarParserStep {
+    Marker { tag: &'static [u8] }, // str(tag)
+    Consume { tag: &'static str }, // str($tag)
 
-        Ok((input, ()))
+    Nar,         // nar
+    NarObj,      // Marker("("), NarObjInner, Marker(")")
+    NarObjInner, // Marker("type") , NarObjType
+    NarObjType,  /* str("regular"), Regular
+                 | str("symlink"), Symlink
+                 | str("directory"), Directory */
+    Regular,             // [ str("executable"), str("") ], Marker("contents"), Contents
+    Symlink,             // Marker("target"), SymlinkTarget
+    Directory,           // DirectoryEntry
+    DirectoryEntry, // Marker("entry"), Marker("("), Marker("name"), Name, Marker("entry"), NarObj, Marker(")"), MaybeDirectoryEntry
+    MaybeDirectoryEntry, // str("entry") -> DirectoryEntry
+}
+
+fn split_result<I, O, E>(result: IResult<I, O, E>) -> Result<IResult<I, O, E>, E> {
+    match result {
+        Ok(ok) => Ok(Ok(ok)),
+        Err(err @ nom::Err::Incomplete(_)) => Ok(Err(err)),
+        Err(err @ nom::Err::Error(_)) => Ok(Err(err)),
+        Err(nom::Err::Failure(err)) => Err(err),
     }
 }
 
-fn deserialize_directory(
-    protocol_version: ProtocolVersion,
-) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
-    move |input| {
-        let (input, _) = wire::bytes::tag(&b"type"[..]).parse(input)?;
-        let (input, _) = wire::bytes::tag(&b"directory"[..]).parse(input)?;
+fn advance<'a, 'b>(
+    state: &'a mut Vec<NarParserStep>,
+    input: &'b [u8],
+) -> IResult<&'b [u8], (), nom::error::Error<&'b [u8]>> {
+    let input = if let Some(step) = state.last() {
+        match *step {
+            NarParserStep::Marker { tag } => {
+                let (input, _) = wire::bytes::tag(tag).parse(input)?;
+                state.pop();
+                Ok(input)
+            }
+            NarParserStep::Consume { tag: _ } => {
+                let (input, _) = wire::bytes::with_bytes(nom::combinator::rest).parse(input)?;
+                state.pop();
+                Ok(input)
+            }
 
-        let (input, _) =
-            nom::multi::many0(deserialize_directory_entry(protocol_version)).parse(input)?;
+            NarParserStep::Nar => {
+                state.pop();
+                state.push(NarParserStep::NarObj);
+                state.push(NarParserStep::Marker {
+                    tag: b"nix-archive-1",
+                });
+                Ok(input)
+            }
+            NarParserStep::NarObj => {
+                state.pop();
+                state.push(NarParserStep::Marker { tag: b")" });
+                state.push(NarParserStep::NarObjInner);
+                state.push(NarParserStep::Marker { tag: b"(" });
 
-        Ok((input, ()))
-    }
-}
+                Ok(input)
+            }
+            NarParserStep::NarObjInner => {
+                state.pop();
+                state.push(NarParserStep::NarObjType);
+                state.push(NarParserStep::Marker { tag: b"type" });
 
-fn deserialize_directory_entry(
-    protocol_version: ProtocolVersion,
-) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
-    move |input| {
-        let (input, _) = wire::bytes::tag(&b"entry"[..]).parse(input)?;
+                Ok(input)
+            }
+            NarParserStep::NarObjType => {
+                let (input, tag) = nom::branch::alt((
+                    wire::bytes::tag(&b"regular"[..]),
+                    wire::bytes::tag(&b"symlink"[..]),
+                    wire::bytes::tag(&b"directory"[..]),
+                ))
+                .parse(input)?;
 
-        let (input, _) = wire::bytes::tag(&b"("[..]).parse(input)?;
+                state.pop();
+                match tag {
+                    b"regular" => state.push(NarParserStep::Regular),
+                    b"symlink" => state.push(NarParserStep::Symlink),
+                    b"directory" => state.push(NarParserStep::Directory),
+                    _ => unreachable!(),
+                }
 
-        let (input, _) = wire::bytes::tag(&b"name"[..]).parse(input)?;
-        let (input, _name) = wire::bytes::with_bytes(nom::combinator::rest).parse(input)?;
+                Ok(input)
+            }
+            NarParserStep::Regular => {
+                let (input, _) = nom::combinator::opt((
+                    wire::bytes::tag(&b"executable"[..]),
+                    wire::bytes::tag(&b""[..]),
+                ))
+                .parse(input)?;
+                state.pop();
+                state.push(NarParserStep::Consume { tag: "contents" });
+                state.push(NarParserStep::Marker { tag: b"contents" });
 
-        let (input, _) = wire::bytes::tag(&b"node"[..]).parse(input)?;
-        let (input, _) = deserialize_nar_obj(protocol_version).parse(input)?;
+                Ok(input)
+            }
+            NarParserStep::Symlink => {
+                state.pop();
+                state.push(NarParserStep::Consume { tag: "target" });
+                state.push(NarParserStep::Marker { tag: b"target" });
 
-        let (input, _) = wire::bytes::tag(&b")"[..]).parse(input)?;
-        Ok((input, ()))
-    }
-}
+                Ok(input)
+            }
+            NarParserStep::Directory => {
+                state.pop();
+                state.push(NarParserStep::DirectoryEntry);
 
-fn deserialize_nar_obj_inner<'a>(
-    protocol_version: ProtocolVersion,
-) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
-    move |input| {
-        nom::branch::alt((
-            deserialize_regular(protocol_version),
-            deserialize_symlink(protocol_version),
-            deserialize_directory(protocol_version),
-        ))
-        .parse(input)
-    }
-}
+                Ok(input)
+            }
+            NarParserStep::DirectoryEntry => {
+                state.pop();
+                state.push(NarParserStep::MaybeDirectoryEntry);
+                state.push(NarParserStep::Marker { tag: b")" });
+                state.push(NarParserStep::NarObj);
+                state.push(NarParserStep::Marker { tag: b"node" });
+                state.push(NarParserStep::Consume { tag: "name" });
+                state.push(NarParserStep::Marker { tag: b"name" });
+                state.push(NarParserStep::Marker { tag: b"(" });
+                state.push(NarParserStep::Marker { tag: b"entry" });
 
-fn deserialize_nar_obj(protocol_version: ProtocolVersion) -> impl Fn(&[u8]) -> IResult<&[u8], ()> {
-    move |input| {
-        let (input, _) = wire::bytes::tag(&b"("[..]).parse(input)?;
-        let (input, _nar_obj) = deserialize_nar_obj_inner(protocol_version).parse(input)?;
-        let (input, _) = wire::bytes::tag(&b")"[..]).parse(input)?;
+                Ok(input)
+            }
+            NarParserStep::MaybeDirectoryEntry => {
+                let (input, has_next) =
+                    nom::combinator::peek(nom::combinator::opt(wire::bytes::tag(&b"entry"[..])))
+                        .parse(input)?;
+                state.pop();
+                if has_next.is_some() {
+                    state.push(NarParserStep::DirectoryEntry);
+                }
 
-        Ok((input, ()))
-    }
+                Ok(input)
+            }
+        }
+    } else {
+        Ok(input)
+    }?;
+
+    Ok((input, ()))
 }
 
 #[cfg(test)]
@@ -129,9 +199,9 @@ mod tests {
         init_logger();
         let data = include_bytes!("flake.nar");
 
-        let (input, nar) = Nar::deserialize(ProtocolVersion::default())
-            .parse(data)
-            .unwrap();
+        let mut deserializer = NarDeserializer::new();
+
+        let (input, nar) = deserializer.parse(data).unwrap();
 
         assert_eq!(data.len(), nar.bytes.len());
         assert!(input.is_empty());
