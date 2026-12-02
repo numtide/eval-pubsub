@@ -152,7 +152,6 @@ impl Client<Channel> {
             };
 
             for (ix, chunk) in nar.bytes.chunks(chunk_size).enumerate() {
-                log::debug!("sending nar chunk");
                 yield nar_copy::UploadNarRequest {
                     r#type: Some(nar_copy::upload_nar_request::Type::NarChunk(
                         nar_copy::NarChunk {
