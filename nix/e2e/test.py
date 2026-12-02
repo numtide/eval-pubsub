@@ -20,6 +20,12 @@ builder.stop_job("pubsub-builder.service")
 submitter.wait_for_open_port(10000)
 
 try:
+    with subtest("flake and subflake not present of builder"):
+        builder.succeed(f"nix-store --delete {__flake_path}")
+        builder.succeed(f"nix-store --delete {__subflake_path}")
+        builder.fail(f"test -e {__flake_path}")
+        builder.fail(f"test -e {__subflake_path}")
+
     with subtest("client submits an eval job"):
         job_uuid_pre = pubsub_cli(['--endpoint', 'http://localhost:10000', 'submit-jobs', f'@{__submit_job}']).strip()
 
