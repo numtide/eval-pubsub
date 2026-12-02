@@ -1,6 +1,6 @@
 set -euEo pipefail
 
-declare _trace _command
+declare _trace=0 _command
 
 while [[ "$#" -gt 0 ]] ; do
     case "$1" in
