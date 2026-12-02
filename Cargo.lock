@@ -1459,6 +1459,7 @@ dependencies = [
  "log",
  "pubsub-nar-copy",
  "pubsub-proto",
+ "pubsub-util",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
