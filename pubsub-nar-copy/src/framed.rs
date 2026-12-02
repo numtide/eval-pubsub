@@ -78,7 +78,6 @@ where
         }
 
         let res = self.read_buffer.get_u64_le();
-        log::debug!("buffer: {:?}", self.read_buffer);
         Ok(res)
     }
 
