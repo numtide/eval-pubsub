@@ -109,8 +109,8 @@ impl<'a> NixDeserialize<'a> for StorePath {
         wire::bytes::with_bytes(|input: &'a [u8]| {
             let (store_dir, path) = if nom::character::anychar(input)?.1 == '/' {
                 let (input, parts): (_, Vec<&'a [u8]>) = nom::multi::separated_list1(
-                    nom::character::streaming::char('/'),
-                    nom::bytes::streaming::take_till(|c| c == '/' as u8),
+                    nom::character::complete::char('/'),
+                    nom::bytes::complete::take_till(|c| c == '/' as u8),
                 )
                 .parse(&input[1..])?;
                 let _ = nom::combinator::eof(input)?;
@@ -134,7 +134,7 @@ impl<'a> NixDeserialize<'a> for StorePath {
             println!("got input {:?}", path);
 
             let (input, (hash, name)) = nom::sequence::separated_pair(
-                nom::bytes::streaming::is_a("0123456789abcdfghijklmnpqrsvwxyz"),
+                nom::bytes::complete::is_a("0123456789abcdfghijklmnpqrsvwxyz"),
                 nom::character::char('-'),
                 parse_string,
             )
@@ -192,10 +192,13 @@ impl NixSerialize for StorePath {
 
 #[cfg(test)]
 mod test {
+    use pubsub_util::init_logger;
+
     use super::*;
 
     #[test]
     fn roundtrip_absolute() {
+        init_logger();
         let hash = "7fppvgqxs3zxhvrpqnmwydn70bzgbnnx";
         let string_store_path = format!("/nix/store/{}-rustc-wrapper-1.95.0", hash);
 
@@ -226,6 +229,7 @@ mod test {
 
     #[test]
     fn roundtrip_relative() {
+        init_logger();
         let hash = "7fppvgqxs3zxhvrpqnmwydn70bzgbnnx";
         let name = "rustc-wrapper-1.95.0";
         let string_store_path = format!("{}-{}", hash, name);
