@@ -363,7 +363,6 @@ impl Client<Channel, UnixStream> {
         let (eval_job, closure) = anonymous_job.resolve(&mut nix_client).await?;
 
         for store_path in closure {
-            log::debug!("querying nar_info for {:?}", store_path);
             let nar_info = nix_client
                 .query_path_info(&store_path)
                 .await
