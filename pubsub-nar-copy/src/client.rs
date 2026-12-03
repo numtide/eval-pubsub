@@ -45,6 +45,8 @@ impl<A> StatusIntoOption for Result<A, tonic::Status> {
     }
 }
 
+const CHUNK_SIZE: u64 = 1024 * 1024;
+
 impl Client<Channel> {
     pub async fn new<S>(address: S) -> Result<Self, Error>
     where
@@ -78,7 +80,6 @@ impl Client<Channel> {
         &mut self,
         hash: wire::StorePathHash,
     ) -> Result<Option<(wire::ValidPathInfo, wire::Nar)>, Error> {
-        let chunk_size = 512;
         let nar_info = self.download_nar_info(hash).await?;
 
         match nar_info {
@@ -89,7 +90,7 @@ impl Client<Channel> {
                 let response = self
                     .tonic_client
                     .download_nar(tonic::Request::new(nar_copy::DownloadNarRequest {
-                        chunk_size,
+                        chunk_size: CHUNK_SIZE as u64,
                         hash: Into::<String>::into(&hash),
                     }))
                     .await
@@ -102,12 +103,7 @@ impl Client<Channel> {
                         while let Some(next_message) = stream.message().await? {
                             match &next_message.nar_chunk {
                                 Some(nar_chunk) => {
-                                    log::debug!(
-                                        "expecting chunk {} got {}",
-                                        ix * chunk_size,
-                                        nar_chunk.offset
-                                    );
-                                    if nar_chunk.offset != ix * chunk_size {
+                                    if nar_chunk.offset != ix * CHUNK_SIZE {
                                         return Err(Error::ChunkOutOfOrder {
                                             offset: nar_chunk.offset,
                                         });
@@ -116,7 +112,7 @@ impl Client<Channel> {
                                     let mut reader = &nar_chunk.body[..];
                                     let start = nar_chunk.offset as usize;
                                     let end = min(
-                                        (nar_chunk.offset + chunk_size) as usize,
+                                        (nar_chunk.offset + CHUNK_SIZE) as usize,
                                         nar_buf.len(),
                                     );
                                     let mut writer = &mut nar_buf[..][start..end];
@@ -125,7 +121,7 @@ impl Client<Channel> {
                                 }
                                 None => {
                                     return Err(Error::ChunkMissing {
-                                        offset: ix * chunk_size,
+                                        offset: ix * CHUNK_SIZE,
                                     });
                                 }
                             }
@@ -144,18 +140,16 @@ impl Client<Channel> {
         nar_info: wire::ValidPathInfo,
         nar: wire::Nar,
     ) -> impl Stream<Item = nar_copy::UploadNarRequest> {
-        let chunk_size = 512;
-
         stream! {
             yield nar_copy::UploadNarRequest {
                 r#type: Some(nar_copy::upload_nar_request::Type::NarInfo(nar_info.into()))
             };
 
-            for (ix, chunk) in nar.bytes.chunks(chunk_size).enumerate() {
+            for (ix, chunk) in nar.bytes.chunks(CHUNK_SIZE as usize).enumerate() {
                 yield nar_copy::UploadNarRequest {
                     r#type: Some(nar_copy::upload_nar_request::Type::NarChunk(
                         nar_copy::NarChunk {
-                            offset: (ix * chunk_size) as u64,
+                            offset: (ix * CHUNK_SIZE as usize) as u64,
                             body: chunk.to_owned()
                         }
                     ))

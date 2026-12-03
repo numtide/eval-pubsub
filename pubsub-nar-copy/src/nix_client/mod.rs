@@ -28,6 +28,8 @@ const STDERR_START_ACTIVITY: u64 = 0x53545254;
 const STDERR_STOP_ACTIVITY: u64 = 0x53544f50;
 const STDERR_RESULT: u64 = 0x52534c54;
 
+const CHUNK_SIZE: u64 = 1024 * 1024;
+
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
     #[error("IO error {0:?}")]
@@ -250,11 +252,20 @@ where
 
         let bytes = nar.bytes.as_slice();
 
-        for chunk in bytes.chunks(512) {
-            self.nix_socket_w
+        for chunk in bytes.chunks(CHUNK_SIZE as usize) {
+            match self
+                .nix_socket_w
                 .write(self.protocol_version, &wire::bytes::Unpadded(chunk))
-                .await?;
+                .await
+            {
+                Ok(ok) => Ok(ok),
+                Err(err) => {
+                    self.flush_logs().await?;
+                    Err(err)
+                }
+            }?
         }
+        // end of stream
         self.nix_socket_w
             .write(self.protocol_version, &0u64)
             .await?;
