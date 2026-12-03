@@ -64,15 +64,6 @@ pub enum NarParserStep {
     MaybeDirectoryEntry, // str("entry") -> DirectoryEntry
 }
 
-fn split_result<I, O, E>(result: IResult<I, O, E>) -> Result<IResult<I, O, E>, E> {
-    match result {
-        Ok(ok) => Ok(Ok(ok)),
-        Err(err @ nom::Err::Incomplete(_)) => Ok(Err(err)),
-        Err(err @ nom::Err::Error(_)) => Ok(Err(err)),
-        Err(nom::Err::Failure(err)) => Err(err),
-    }
-}
-
 fn advance<'a, 'b>(
     state: &'a mut Vec<NarParserStep>,
     input: &'b [u8],

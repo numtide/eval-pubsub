@@ -369,10 +369,7 @@ impl Client<Channel, UnixStream> {
                 .await
                 .unwrap()
                 .unwrap();
-            log::debug!("getting nar for {:?}", store_path);
             let nar = nix_client.nar_from_path(&store_path).await.unwrap();
-
-            log::debug!("got nar_info {:?}", nar_info);
 
             self.nar_copy_client
                 .upload_nar(wire::ValidPathInfo::new(store_path, nar_info), nar)

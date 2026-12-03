@@ -131,8 +131,6 @@ impl<'a> NixDeserialize<'a> for StorePath {
                 (None, input)
             };
 
-            println!("got input {:?}", path);
-
             let (input, (hash, name)) = nom::sequence::separated_pair(
                 nom::bytes::complete::is_a("0123456789abcdfghijklmnpqrsvwxyz"),
                 nom::character::char('-'),
@@ -140,14 +138,10 @@ impl<'a> NixDeserialize<'a> for StorePath {
             )
             .parse(path)?;
 
-            println!("got hash {:?} and name {}", hash, name);
-
             let hash: [u8; 20] = from_nix_base32(unsafe { str::from_utf8_unchecked(hash) })
                 .expect("a valid base32 encoded hash")
                 .try_into()
                 .expect("a hash of length 160 bits (20 bytes)");
-
-            println!("got hash {:?} and name {} with {:?}", hash, name, input);
 
             Ok((
                 input,
