@@ -280,10 +280,11 @@ impl StubGrpc for ClientGrpcStub {
 }
 
 const JOB_1: LazyLock<models::AnonymousJob> = LazyLock::new(|| {
-    models::AnonymousJob::new_eval_job_flake("github:numtide/flake-utils", ["evalJobs"])
+    models::AnonymousJob::new_eval_job_flake("github:numtide/flake-utils", ["evalJobs"], [])
 });
-const JOB_2: LazyLock<models::Job> =
-    LazyLock::new(|| models::Job::new_eval_job_flake("github:numtide/treefmt-nix", ["evalJobs"]));
+const JOB_2: LazyLock<models::Job> = LazyLock::new(|| {
+    models::Job::new_eval_job_flake("github:numtide/treefmt-nix", ["evalJobs"], [])
+});
 
 #[tokio::test]
 async fn concluded_jobs_arent_pending() {
