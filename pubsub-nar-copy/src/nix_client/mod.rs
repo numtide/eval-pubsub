@@ -1,5 +1,6 @@
 use std::{cmp::min, collections::HashSet, fmt, path::PathBuf};
 
+use pubsub_util::measure_speed;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
     net::UnixStream,
@@ -182,7 +183,7 @@ where
     }
 
     async fn write_operation(&mut self, operation: &wire::Operation) -> Result<(), Error> {
-        log::debug!("sending operation {operation:?}");
+        log::trace!("sending operation {operation:?}");
         self.nix_socket_w
             .write(self.protocol_version, operation)
             .await?;
@@ -223,7 +224,19 @@ where
 
         self.flush().await?;
 
-        let nar: Nar = self.nix_socket_r.nar_read().await?;
+        let (size, speed, nar): (_, _, Nar) = measure_speed::<_, _, Error>(async {
+            let nar = self.nix_socket_r.nar_read().await?;
+            Ok((nar.bytes.len(), nar))
+        })
+        .await?;
+
+        log::debug!(
+            "read {} ({:.2}) from Nix at {:.2} MiB/s",
+            store_path,
+            size,
+            speed
+        );
+
         Ok(nar)
     }
 
@@ -252,23 +265,35 @@ where
 
         let bytes = nar.bytes.as_slice();
 
-        for chunk in bytes.chunks(CHUNK_SIZE as usize) {
-            match self
-                .nix_socket_w
-                .write(self.protocol_version, &wire::bytes::Unpadded(chunk))
-                .await
-            {
-                Ok(ok) => Ok(ok),
-                Err(err) => {
-                    self.flush_logs().await?;
-                    Err(err)
-                }
-            }?
-        }
-        // end of stream
-        self.nix_socket_w
-            .write(self.protocol_version, &0u64)
-            .await?;
+        let (size, speed, _) = measure_speed::<_, _, Error>(async {
+            for chunk in bytes.chunks(CHUNK_SIZE as usize) {
+                match self
+                    .nix_socket_w
+                    .write(self.protocol_version, &wire::bytes::Unpadded(chunk))
+                    .await
+                {
+                    Ok(ok) => Ok(ok),
+                    Err(err) => {
+                        self.flush_logs().await?;
+                        Err(err)
+                    }
+                }?
+            }
+            // end of stream
+            self.nix_socket_w
+                .write(self.protocol_version, &0u64)
+                .await?;
+
+            Ok((bytes.len(), ()))
+        })
+        .await?;
+
+        log::debug!(
+            "wrote {} ({:.2}) to Nix at {:.2} MiB/s",
+            info.path,
+            size,
+            speed
+        );
 
         self.flush().await?;
 

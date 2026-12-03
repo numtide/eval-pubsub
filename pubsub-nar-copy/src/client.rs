@@ -4,6 +4,7 @@ use async_stream::stream;
 use bytes::BufMut;
 use futures::Stream;
 use pubsub_proto::pubsub::nar_copy::{self, nar_copy_client};
+use pubsub_util::measure_speed;
 use tonic::transport::Channel;
 
 use crate::wire;
@@ -97,37 +98,48 @@ impl Client<Channel> {
                     .into_option()?;
                 match response {
                     Some(mut response) => {
-                        let stream = response.get_mut();
+                        let (size, speed, (nar_info, nar)) = measure_speed(async {
+                            let stream = response.get_mut();
 
-                        let mut ix = 0;
-                        while let Some(next_message) = stream.message().await? {
-                            match &next_message.nar_chunk {
-                                Some(nar_chunk) => {
-                                    if nar_chunk.offset != ix * CHUNK_SIZE {
-                                        return Err(Error::ChunkOutOfOrder {
-                                            offset: nar_chunk.offset,
+                            let mut ix = 0;
+                            while let Some(next_message) = stream.message().await? {
+                                match &next_message.nar_chunk {
+                                    Some(nar_chunk) => {
+                                        if nar_chunk.offset != ix * CHUNK_SIZE {
+                                            return Err(Error::ChunkOutOfOrder {
+                                                offset: nar_chunk.offset,
+                                            });
+                                        }
+
+                                        let mut reader = &nar_chunk.body[..];
+                                        let start = nar_chunk.offset as usize;
+                                        let end = min(
+                                            (nar_chunk.offset + CHUNK_SIZE) as usize,
+                                            nar_buf.len(),
+                                        );
+                                        let mut writer = &mut nar_buf[..][start..end];
+                                        std::io::copy(&mut reader, &mut writer)?;
+                                        ix += 1;
+                                    }
+                                    None => {
+                                        return Err(Error::ChunkMissing {
+                                            offset: ix * CHUNK_SIZE,
                                         });
                                     }
-
-                                    let mut reader = &nar_chunk.body[..];
-                                    let start = nar_chunk.offset as usize;
-                                    let end = min(
-                                        (nar_chunk.offset + CHUNK_SIZE) as usize,
-                                        nar_buf.len(),
-                                    );
-                                    let mut writer = &mut nar_buf[..][start..end];
-                                    std::io::copy(&mut reader, &mut writer)?;
-                                    ix += 1;
-                                }
-                                None => {
-                                    return Err(Error::ChunkMissing {
-                                        offset: ix * CHUNK_SIZE,
-                                    });
                                 }
                             }
-                        }
 
-                        Ok(Some((nar_info, wire::Nar::from(nar_buf))))
+                            Ok((nar_buf.len(), (nar_info, wire::Nar::from(nar_buf))))
+                        })
+                        .await?;
+                        log::debug!(
+                            "read {} ({:.2}) over GRPC at {:.2} MiB/s",
+                            nar_info.path,
+                            size,
+                            speed
+                        );
+
+                        Ok(Some((nar_info, nar)))
                     }
                     None => Ok(None),
                 }
@@ -163,9 +175,23 @@ impl Client<Channel> {
         nar_info: wire::ValidPathInfo,
         nar: wire::Nar,
     ) -> Result<(), Error> {
-        self.tonic_client
-            .upload_nar(Self::nar_info_nar_stream(nar_info, nar).await)
-            .await?;
+        let (size, speed, store_path) = measure_speed::<_, _, Error>(async {
+            let nar_size = nar.bytes.len();
+            let store_path = nar_info.path.clone();
+            self.tonic_client
+                .upload_nar(Self::nar_info_nar_stream(nar_info, nar).await)
+                .await?;
+
+            Ok((nar_size, store_path))
+        })
+        .await?;
+
+        log::debug!(
+            "wrote {} ({:.2}) over GRPC at {:.2} MiB/s",
+            store_path,
+            size,
+            speed
+        );
 
         Ok(())
     }
