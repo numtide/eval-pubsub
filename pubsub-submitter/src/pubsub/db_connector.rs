@@ -10,6 +10,7 @@ use diesel::{
     query_dsl::QueryDsl as _,
     sql_query,
     sql_types::{self, Array, Text},
+    upsert::excluded,
 };
 use diesel_async::{
     AsyncConnection as _, AsyncPgConnection, RunQueryDsl as _,
@@ -52,13 +53,21 @@ pub async fn insert_builders<I>(
 where
     I: IntoIterator<Item = models::Builder>,
 {
+    let builders = builders
+        .into_iter()
+        .map(Into::<db::models::Builder>::into)
+        .collect::<Vec<_>>();
     diesel::insert_into(builder::dsl::builder)
-        .values(
-            builders
-                .into_iter()
-                .map(Into::<db::models::Builder>::into)
-                .collect::<Vec<_>>(),
-        )
+        .values(&builders)
+        .on_conflict(builder::dsl::id)
+        .do_update()
+        .set((
+            builder::dsl::system.eq(excluded(builder::dsl::system)),
+            builder::dsl::smt_core_count.eq(excluded(builder::dsl::smt_core_count)),
+            builder::dsl::total_memory.eq(excluded(builder::dsl::total_memory)),
+            builder::dsl::active.eq(excluded(builder::dsl::active)),
+            builder::dsl::store_uri.eq(excluded(builder::dsl::store_uri)),
+        ))
         .execute(conn)
         .await
         .expect("Failed to insert row");
