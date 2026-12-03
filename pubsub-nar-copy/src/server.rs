@@ -206,38 +206,40 @@ where
     ) -> std::result::Result<tonic::Response<nar_copy::UploadNarResponse>, tonic::Status> {
         let mut request = request.into_inner();
 
-        if let Ok(Some(nar_copy::UploadNarRequest {
-            r#type: Some(nar_copy::upload_nar_request::Type::NarInfo(nar_info)),
-        })) = request.message().await
-        {
-            let mut nix_client = self.nix_client.write().await;
-            let nar_info: wire::ValidPathInfo = nar_info.try_into().map_err(Error::TryFrom)?;
-            let mut nar_buf: BytesMut = BytesMut::new();
-            nar_buf.resize(nar_info.info.nar_size as usize, 0);
+        match request.message().await {
+            Ok(Some(nar_copy::UploadNarRequest {
+                r#type: Some(nar_copy::upload_nar_request::Type::NarInfo(nar_info)),
+            })) => {
+                log::debug!("received nar_info: {:?}", nar_info);
 
-            while let Ok(Some(message)) = request.message().await {
-                match message.r#type {
-                    Some(nar_copy::upload_nar_request::Type::NarChunk(nar_chunk)) => {
-                        // TODO slow, copying and needless allocation
-                        let start = nar_chunk.offset as usize;
-                        let end = nar_chunk.offset as usize + nar_chunk.body.len();
-                        let mut writer = nar_buf[start..end].writer();
-                        std::io::copy(&mut nar_chunk.body.as_slice(), &mut writer)?;
+                let mut nix_client = self.nix_client.write().await;
+                let nar_info: wire::ValidPathInfo = nar_info.try_into().map_err(Error::TryFrom)?;
+                let mut nar_buf: BytesMut = BytesMut::new();
+                nar_buf.resize(nar_info.info.nar_size as usize, 0);
+
+                while let Ok(Some(message)) = request.message().await {
+                    match message.r#type {
+                        Some(nar_copy::upload_nar_request::Type::NarChunk(nar_chunk)) => {
+                            // TODO slow, copying and needless allocation
+                            let start = nar_chunk.offset as usize;
+                            let end = nar_chunk.offset as usize + nar_chunk.body.len();
+                            let mut writer = nar_buf[start..end].writer();
+                            std::io::copy(&mut nar_chunk.body.as_slice(), &mut writer)?;
+                        }
+                        _ => todo!(),
                     }
-                    _ => todo!(),
                 }
+
+                let nar: Vec<u8> = nar_buf.into();
+                let nar: wire::Nar = nar.into();
+                nix_client
+                    .add_to_store_nar(&nar_info, false, true, &nar)
+                    .await
+                    .map_err(Into::<Error>::into)?;
+
+                Ok(tonic::Response::new(nar_copy::UploadNarResponse {}))
             }
-
-            let nar: Vec<u8> = nar_buf.into();
-            let nar: wire::Nar = nar.into();
-            nix_client
-                .add_to_store_nar(&nar_info, false, false, &nar)
-                .await
-                .map_err(Into::<Error>::into)?;
-
-            Ok(tonic::Response::new(nar_copy::UploadNarResponse {}))
-        } else {
-            todo!()
+            other => panic!("expected nar_info, got {:?}", other),
         }
     }
 }
