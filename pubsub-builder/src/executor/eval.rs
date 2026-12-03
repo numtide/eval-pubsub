@@ -152,22 +152,13 @@ async fn run_flake(
     flake: proto::common::eval_job::Flake,
     output: &OutputSink,
 ) -> Conclusion {
-    if flake.attrs.is_empty() {
-        return Conclusion::Failure("no attributes to evaluate".to_owned());
+    let installable = format!("path:{}#{}", flake.store_path, flake.attrs.join("."));
+    match evaluate(executor, &installable, &flake.attrs, output).await {
+        Ok(results) => Conclusion::Success(proto::server::conclude_job_request::Result::Eval(
+            proto::common::EvalResult { attrs: results },
+        )),
+        Err(reason) => return Conclusion::Failure(reason),
     }
-
-    let mut attrs = Vec::new();
-    for attr in flake.attrs {
-        let installable = format!("path:{}#{}", flake.store_path, attr);
-        match evaluate(executor, &installable, &[attr], output).await {
-            Ok(results) => attrs.extend(results),
-            Err(reason) => return Conclusion::Failure(reason),
-        }
-    }
-
-    Conclusion::Success(proto::server::conclude_job_request::Result::Eval(
-        proto::common::EvalResult { attrs },
-    ))
 }
 
 async fn evaluate(
@@ -191,6 +182,12 @@ async fn evaluate(
                 err
             )
         })?;
+
+    log::info!(
+        "fullfulling job with \"{} --flake {}\"",
+        executor.nix_eval_jobs.to_string_lossy(),
+        installable
+    );
 
     let stdout = child.stdout.take().expect("stdout is piped");
 
@@ -223,7 +220,6 @@ where
     let mut attrs = Vec::new();
 
     while let Ok(Some(line)) = lines.next_line().await {
-        println!("{}", line);
         match parse_line(prefix, &line) {
             Ok((attr, error)) => {
                 output
