@@ -109,24 +109,32 @@ async fn download_store_path(
 async fn fetch_inputs_for_eval_job(executor: &mut Executor, eval_job: &proto::common::EvalJob) {
     match eval_job.r#type.as_ref().unwrap() {
         proto::common::eval_job::Type::Flake(flake) => {
+            let mut nix_client = executor.nix_client_pool.get().await.unwrap();
             let store_path = wire::StorePath::try_from(flake.store_path.clone()).unwrap();
 
-            let (nar_info, nar) = download_store_path(executor, &store_path).await;
-            executor
-                .nix_client_pool
-                .get()
+            if nix_client
+                .query_path_info(&store_path)
                 .await
                 .unwrap()
-                .add_to_store_nar(&nar_info, false, false, &nar)
-                .await
-                .unwrap();
+                .is_none()
+            {
+                let (nar_info, nar) = download_store_path(executor, &store_path).await;
+                nix_client
+                    .add_to_store_nar(&nar_info, false, false, &nar)
+                    .await
+                    .unwrap();
 
-            for input in &flake.inputs {
-                download_store_path(
-                    executor,
-                    &wire::StorePath::try_from(input.as_str()).unwrap(),
-                )
-                .await;
+                for input in &flake.inputs {
+                    let store_path = &wire::StorePath::try_from(input.as_str()).unwrap();
+                    if nix_client
+                        .query_path_info(&store_path)
+                        .await
+                        .unwrap()
+                        .is_none()
+                    {
+                        download_store_path(executor, store_path).await;
+                    }
+                }
             }
         }
     }

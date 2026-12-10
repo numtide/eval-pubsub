@@ -363,17 +363,25 @@ impl Client<Channel, UnixStream> {
         let (eval_job, closure) = anonymous_job.resolve(&mut nix_client).await?;
 
         for store_path in closure {
-            let nar_info = nix_client
-                .query_path_info(&store_path)
+            if self
+                .nar_copy_client
+                .download_nar_info(store_path.hash)
                 .await
                 .unwrap()
-                .unwrap();
-            let nar = nix_client.nar_from_path(&store_path).await.unwrap();
+                .is_none()
+            {
+                let nar_info = nix_client
+                    .query_path_info(&store_path)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let nar = nix_client.nar_from_path(&store_path).await.unwrap();
 
-            self.nar_copy_client
-                .upload_nar(wire::ValidPathInfo::new(store_path, nar_info), nar)
-                .await
-                .unwrap()
+                self.nar_copy_client
+                    .upload_nar(wire::ValidPathInfo::new(store_path, nar_info), nar)
+                    .await
+                    .unwrap()
+            }
         }
 
         let response = self
