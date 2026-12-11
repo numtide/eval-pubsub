@@ -1,7 +1,7 @@
 use bytes::{BufMut, BytesMut};
 use nom::{IResult, Parser as _};
 
-use crate::wire::{self, NixDeserialize, NixSerialize, ProtocolVersion, StorePath};
+use crate::wire::{self, Error, NixDeserialize, NixSerialize, ProtocolVersion, StorePath};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptStorePath {
@@ -39,18 +39,18 @@ impl From<OptStorePath> for Option<String> {
 }
 
 impl<'a> NixDeserialize<'a> for OptStorePath {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
-        String::deserialize(protocol_version).map(|string| {
-            if string.is_empty() {
-                OptStorePath::Nothing
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
+        move |input| {
+            let (input_without_store_path, size) = nom::number::le_u64().parse(input)?;
+            if size == 0 {
+                Ok((input_without_store_path, OptStorePath::Nothing))
             } else {
-                OptStorePath::StorePath(string.as_str().try_into().unwrap())
+                let (input, store_path) = StorePath::deserialize(protocol_version).parse(input)?;
+                Ok((input, OptStorePath::StorePath(store_path)))
             }
-        })
+        }
     }
 }
 

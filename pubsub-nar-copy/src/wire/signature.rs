@@ -3,7 +3,7 @@ use bytes::{BufMut, Bytes, BytesMut};
 use nom::{IResult, Parser as _};
 use std::io::{Cursor, Read};
 
-use crate::wire::{self, NixDeserialize, NixSerialize, ProtocolVersion};
+use crate::wire::{self, Error, NixDeserialize, NixSerialize, ProtocolVersion};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Signature {
@@ -93,11 +93,9 @@ impl Signature {
 }
 
 impl<'a> NixDeserialize<'a> for Signature {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         _protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         |input| {
             let (input, (name, signature)) =
                 wire::bytes::with_bytes(nom::sequence::separated_pair(

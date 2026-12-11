@@ -8,8 +8,19 @@ use crate::wire::{self, NixDeserialize, NixSerialize, ProtocolVersion};
 pub enum Error {
     #[error("encountered an IO error {0:?}")]
     Io(#[from] std::io::Error),
-    #[error("encountered a unrecoverable Nom failure")]
-    NomFailure(#[from] nom::Err<nom::error::Error<Vec<u8>>>),
+    #[error("encountered a nom error {0:?}")]
+    Nom(nom::error::Error<Vec<u8>>),
+    #[error("encountered a utf-8 error")]
+    Utf8,
+}
+
+impl From<wire::Error<&[u8]>> for Error {
+    fn from(value: wire::Error<&[u8]>) -> Self {
+        match value {
+            wire::Error::Nom(error) => Error::Nom(error.into()),
+            wire::Error::Utf8 => Error::Utf8,
+        }
+    }
 }
 
 pub struct FramedNixWriter<W> {
@@ -97,24 +108,18 @@ where
                 Err(nom::Err::Incomplete(_)) => {
                     let _ = self.reader.read_buf(&mut self.read_buffer).await?;
                 }
-                Err(err @ nom::Err::Error(_)) => break Err(Error::NomFailure(err)),
-                Err(err @ nom::Err::Failure(_)) => {
-                    break Err(Error::NomFailure(err));
-                }
+                Err(nom::Err::Error(err)) => break Err(Error::Nom(err)),
+                Err(nom::Err::Failure(err)) => break Err(Error::Nom(err)),
             }
         }
     }
 
     pub async fn nom_read<A>(&mut self, protocol_version: ProtocolVersion) -> Result<A, Error>
     where
-        A: for<'a> NixDeserialize<'a, Error = nom::error::Error<&'a [u8]>>
-            + Sized
-            + std::fmt::Debug,
+        A: for<'a> NixDeserialize<'a> + Sized + std::fmt::Debug,
     {
         loop {
-            let res = A::deserialize(protocol_version)
-                .parse(&self.read_buffer)
-                .map_err(|err| err.to_owned());
+            let res = A::deserialize(protocol_version).parse(&self.read_buffer);
             match res {
                 Ok((input, ok)) => {
                     let _ = self
@@ -125,10 +130,8 @@ where
                 Err(nom::Err::Incomplete(_)) => {
                     let _ = self.reader.read_buf(&mut self.read_buffer).await?;
                 }
-                Err(err @ nom::Err::Error(_)) => break Err(Error::NomFailure(err)),
-                Err(err @ nom::Err::Failure(_)) => {
-                    break Err(Error::NomFailure(err));
-                }
+                Err(nom::Err::Error(err)) => break Err(err.into()),
+                Err(nom::Err::Failure(err)) => break Err(err.into()),
             }
         }
     }

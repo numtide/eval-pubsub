@@ -132,12 +132,9 @@ impl EvalJob {
     {
         match self {
             Self::Flake { flake_ref, attrs } => {
-                let (store_path, nar_hash) =
-                    nix_flake::resolve_flake_ref(&flake_ref).await.unwrap();
+                let (store_path, _) = nix_flake::resolve_flake_ref(&flake_ref).await.unwrap();
 
-                let mut inputs = nix_flake::gather_flake_inputs(&store_path, &nar_hash)
-                    .await
-                    .unwrap();
+                let mut inputs = nix_flake::gather_flake_inputs(&store_path).await.unwrap();
 
                 let eval_job = common::EvalJob {
                     r#type: Some(common::eval_job::Type::Flake(common::eval_job::Flake {

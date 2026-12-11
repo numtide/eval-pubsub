@@ -1,7 +1,7 @@
 use bytes::{BufMut as _, BytesMut};
 use nom::{IResult, Parser as _, number::Endianness};
 
-use crate::wire::{NixDeserialize, NixSerialize, ProtocolVersion};
+use crate::wire::{Error, NixDeserialize, NixSerialize, ProtocolVersion};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Operation {
@@ -122,11 +122,9 @@ impl From<Operation> for u64 {
 }
 
 impl<'a> NixDeserialize<'a> for Operation {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         _protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         nom::number::u64(Endianness::Little).map(|operation| TryFrom::try_from(operation).unwrap())
     }
 }

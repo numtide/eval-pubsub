@@ -1,4 +1,7 @@
-use std::fmt::{Display, Write};
+use std::{
+    cmp::min,
+    fmt::{Display, Write},
+};
 
 use bytes::{BufMut as _, BytesMut};
 use itertools::Itertools;
@@ -6,7 +9,7 @@ use nix_base32::{from_nix_base32, to_nix_base32};
 use nom::{AsBytes, IResult, Parser as _};
 
 use crate::wire::{
-    self, NixDeserialize, NixSerialize, ProtocolVersion, StorePathHash, protocol_version,
+    self, Error, NixDeserialize, NixSerialize, ProtocolVersion, StorePathHash, protocol_version,
 };
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -94,20 +97,19 @@ impl StorePath {
     }
 }
 
-fn parse_string<'a>(input: &'a [u8]) -> IResult<&'a [u8], String> {
+fn parse_string<'a>(input: &'a [u8]) -> IResult<&'a [u8], String, Error<&'a [u8]>> {
     let (input, bytes) = nom::combinator::rest(input)?;
 
     Ok((input, String::from_utf8(bytes.to_owned()).unwrap()))
 }
 
 impl<'a> NixDeserialize<'a> for StorePath {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         _protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         wire::bytes::with_bytes(|input: &'a [u8]| {
             let (store_dir, path) = if nom::character::anychar(input)?.1 == '/' {
+                log::trace!("have store dir");
                 let (input, parts): (_, Vec<&'a [u8]>) = nom::multi::separated_list1(
                     nom::character::complete::char('/'),
                     nom::bytes::complete::take_till(|c| c == '/' as u8),
@@ -115,7 +117,7 @@ impl<'a> NixDeserialize<'a> for StorePath {
                 .parse(&input[1..])?;
                 let _ = nom::combinator::eof(input)?;
 
-                let (path, store_dir) = parts.split_last().unwrap();
+                let (path, store_dir) = parts.split_last().expect("non empty list, unreachable");
                 let store_dir: String = ["/"]
                     .into_iter()
                     .chain(

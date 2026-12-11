@@ -1,17 +1,12 @@
 use bytes::BytesMut;
 use nom::Parser;
 
-use crate::{
-    wire::ProtocolVersion,
-    wire::{self, NixDeserialize, NixSerialize},
-};
+use crate::wire::{self, Error, NixDeserialize, NixSerialize, ProtocolVersion};
 
 impl<'a> NixDeserialize<'a> for String {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         _protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         wire::bytes::with_bytes(
             nom::combinator::rest
                 .map(ToOwned::to_owned)

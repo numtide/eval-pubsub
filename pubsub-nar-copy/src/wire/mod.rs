@@ -17,6 +17,8 @@ mod unkeyed_valid_path_info;
 mod valid_path_info;
 mod verbosity;
 
+use std::borrow::Borrow;
+
 use ::bytes::{BufMut, BytesMut};
 use nom::Parser as _;
 
@@ -37,15 +39,44 @@ pub use unkeyed_valid_path_info::*;
 pub use valid_path_info::*;
 pub use verbosity::*;
 
+#[derive(thiserror::Error, Debug, Clone)]
+pub enum Error<I> {
+    #[error("nom error {0:?}")]
+    Nom(nom::error::Error<I>),
+    #[error("utf8 failure")]
+    Utf8,
+}
+
+impl<I> nom::error::ParseError<I> for Error<I> {
+    fn from_error_kind(input: I, kind: nom::error::ErrorKind) -> Self {
+        Self::Nom(nom::error::Error::from_error_kind(input, kind))
+    }
+
+    fn append(input: I, kind: nom::error::ErrorKind, other: Self) -> Self {
+        match other {
+            Error::Nom(error) => Self::Nom(nom::error::Error::append(input, kind, error)),
+            Error::Utf8 => Self::from_error_kind(input, kind),
+        }
+    }
+}
+
+impl Error<&[u8]> {
+    /// Converts `Error<&I>` into `Error<I::Owned>` by cloning.
+    pub fn cloned(self) -> Error<Vec<u8>> {
+        match self {
+            Error::Nom(error) => Error::Nom(error.into()),
+            Error::Utf8 => Error::Utf8,
+        }
+    }
+}
+
 pub trait NixDeserialize<'a>
 where
     Self: Sized,
 {
-    type Error: nom::error::ParseError<&'a [u8]>;
-
     fn deserialize(
         protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error>;
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>>;
 }
 
 pub trait NixSerialize
@@ -56,11 +87,9 @@ where
 }
 
 impl<'a> NixDeserialize<'a> for bool {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         _protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         nom::number::le_u64().map(|ultimate| ultimate > 0)
     }
 }
@@ -72,11 +101,9 @@ impl NixSerialize for bool {
 }
 
 impl<'a> NixDeserialize<'a> for u64 {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         _protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         nom::number::le_u64()
     }
 }

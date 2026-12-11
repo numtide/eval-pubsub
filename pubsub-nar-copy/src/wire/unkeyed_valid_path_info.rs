@@ -5,6 +5,7 @@ use nom::Parser as _;
 use nom::error::dbg_dmp;
 
 use crate::wire;
+use crate::wire::Error;
 use crate::wire::NarHash;
 use crate::wire::NixDeserialize;
 use crate::wire::NixSerialize;
@@ -30,11 +31,9 @@ pub struct UnkeyedValidPathInfo {
 }
 
 impl<'a> NixDeserialize<'a> for UnkeyedValidPathInfo {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         let proto = protocol_version >= ProtocolVersion::from_parts(1, 16);
 
         move |input| {

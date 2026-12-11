@@ -4,7 +4,7 @@ use bytes::BytesMut;
 use nix_base32::{from_nix_base32, to_nix_base32};
 use nom::Parser as _;
 
-use crate::wire::{self, NixDeserialize, NixSerialize};
+use crate::wire::{self, Error, NixDeserialize, NixSerialize};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub struct StorePathHash {
@@ -67,11 +67,9 @@ impl TryFrom<Vec<u8>> for StorePathHash {
 }
 
 impl<'a> NixDeserialize<'a> for StorePathHash {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         _protocol_version: wire::ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         wire::bytes::with_bytes(
             nom::bytes::complete::is_a("0123456789abcdfghijklmnpqrsvwxyz").map(|hash| Self {
                 hash: from_nix_base32(unsafe { str::from_utf8_unchecked(hash) })

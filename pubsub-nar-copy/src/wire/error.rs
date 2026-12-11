@@ -1,6 +1,6 @@
 use nom::Parser as _;
 
-use crate::wire::{NixDeserialize, TraceLine, size::Size, verbosity::Verbosity};
+use crate::wire::{Error, NixDeserialize, TraceLine, size::Size, verbosity::Verbosity};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct NixError {
@@ -13,11 +13,9 @@ pub struct NixError {
 }
 
 impl<'a> NixDeserialize<'a> for NixError {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         protocol_version: super::ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         (
             String::deserialize(protocol_version),
             Verbosity::deserialize(protocol_version),

@@ -3,7 +3,7 @@ use std::fmt::Display;
 use bytes::{BufMut, BytesMut};
 use nom::{IResult, Parser as _, number::Endianness};
 
-use crate::wire::{NixDeserialize, NixSerialize};
+use crate::wire::{Error, NixDeserialize, NixSerialize};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Ord)]
 pub struct ProtocolVersion {
@@ -70,11 +70,9 @@ impl ProtocolVersion {
 }
 
 impl<'a> NixDeserialize<'a> for ProtocolVersion {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         _protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         nom::number::u64(Endianness::Little).map(|major_minor| Self::try_from(major_minor).unwrap())
     }
 }

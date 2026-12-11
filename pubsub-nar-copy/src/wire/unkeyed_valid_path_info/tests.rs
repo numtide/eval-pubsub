@@ -1,11 +1,15 @@
 use super::*;
 use crate::wire::OptStorePath;
 
+use pubsub_util::init_logger;
+
 #[test]
 fn roundtrip_ext() {}
 
 #[test]
 fn roundtrip() {
+    init_logger();
+
     let deriver =
         OptStorePath::try_from("/nix/store/8dgk8gnqwsp1yy9zsdb1k1hrh2sq24z9-curl-8.22.0.drv")
             .unwrap();

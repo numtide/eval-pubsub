@@ -3,7 +3,7 @@ use std::io::{Cursor, Write as _};
 use bytes::{BufMut as _, BytesMut};
 use nom::{IResult, Parser as _};
 
-use crate::wire::{self, NixDeserialize, NixSerialize, ProtocolVersion};
+use crate::wire::{self, Error, NixDeserialize, NixSerialize, ProtocolVersion};
 
 #[derive(PartialEq, Copy, Clone, Debug, Eq)]
 pub struct NarHash([u8; 32]);
@@ -57,11 +57,9 @@ impl NarHash {
 }
 
 impl<'a> NixDeserialize<'a> for NarHash {
-    type Error = nom::error::Error<&'a [u8]>;
-
     fn deserialize(
         protocol_version: ProtocolVersion,
-    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Self::Error> {
+    ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
         String::deserialize(protocol_version)
             .map(|hash| base16::decode(&hash).unwrap())
             .map(|hash| NarHash(hash.try_into().unwrap()))
