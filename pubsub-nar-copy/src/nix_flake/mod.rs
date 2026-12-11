@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::wire::{NarHash, StorePath};
+use crate::wire::{self, NarHash, StorePath};
 
 #[derive(thiserror::Error, Debug)]
 pub enum FlakeError {
@@ -15,8 +15,8 @@ pub enum FlakeError {
         #[from]
         error: serde_json::Error,
     },
-    #[error("failed to deserialize store path due to {error}")]
-    InvalidStorePath { error: String },
+    #[error("failed to deserialize store path due to {0}")]
+    Wire(#[from] wire::Error<Vec<u8>>),
     #[error("IO error {error}")]
     IoError {
         #[from]
@@ -48,12 +48,11 @@ where
 
     let store_path: serde_json::Value = value["path"].take();
     let store_path: String = serde_json::from_value(store_path)?;
-    let store_path =
-        StorePath::try_from(store_path).map_err(|error| FlakeError::InvalidStorePath { error })?;
+    let store_path = StorePath::try_from(store_path).unwrap();
 
     let nar_hash: serde_json::Value = value["locked"]["narHash"].take();
     let nar_hash: String = serde_json::from_value(nar_hash)?;
-    let nar_hash = NarHash::from_sri(nar_hash);
+    let nar_hash = NarHash::try_from(nar_hash)?;
 
     log::info!("resolved {} to {}", flake_ref.as_ref(), store_path);
 
@@ -90,12 +89,7 @@ pub async fn gather_flake_inputs(store_path: &StorePath) -> Result<Vec<StorePath
     let mut closure: Vec<StorePath> = Vec::new();
 
     while let Some(archive) = archives.pop() {
-        closure.push(
-            archive
-                .path
-                .try_into()
-                .map_err(|error| FlakeError::InvalidStorePath { error })?,
-        );
+        closure.push(archive.path.try_into().unwrap());
         for input in archive.inputs {
             archives.push(*input.1.clone())
         }

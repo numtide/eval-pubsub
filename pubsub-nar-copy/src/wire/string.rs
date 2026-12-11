@@ -10,7 +10,7 @@ impl<'a> NixDeserialize<'a> for String {
         wire::bytes::with_bytes(
             nom::combinator::rest
                 .map(ToOwned::to_owned)
-                .map(|bytes| String::from_utf8(bytes).unwrap()),
+                .map_res(|bytes| String::from_utf8(bytes).into()),
         )
     }
 }

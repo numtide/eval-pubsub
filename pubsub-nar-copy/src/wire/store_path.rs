@@ -98,9 +98,12 @@ impl StorePath {
 }
 
 fn parse_string<'a>(input: &'a [u8]) -> IResult<&'a [u8], String, Error<&'a [u8]>> {
-    let (input, bytes) = nom::combinator::rest(input)?;
+    let (input, string) = nom::combinator::rest
+        .map(ToOwned::to_owned)
+        .map_res(|bytes| String::from_utf8(bytes).into())
+        .parse(input)?;
 
-    Ok((input, String::from_utf8(bytes.to_owned()).unwrap()))
+    Ok((input, string))
 }
 
 impl<'a> NixDeserialize<'a> for StorePath {

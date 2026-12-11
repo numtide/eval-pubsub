@@ -8,18 +8,13 @@ use crate::wire::{self, NixDeserialize, NixSerialize, ProtocolVersion};
 pub enum Error {
     #[error("encountered an IO error {0:?}")]
     Io(#[from] std::io::Error),
-    #[error("encountered a nom error {0:?}")]
-    Nom(nom::error::Error<Vec<u8>>),
-    #[error("encountered a utf-8 error")]
-    Utf8,
+    #[error("encountered a wire error {0:?}")]
+    Wire(wire::Error<Vec<u8>>),
 }
 
 impl From<wire::Error<&[u8]>> for Error {
     fn from(value: wire::Error<&[u8]>) -> Self {
-        match value {
-            wire::Error::Nom(error) => Error::Nom(error.into()),
-            wire::Error::Utf8 => Error::Utf8,
-        }
+        Self::Wire(value.cloned())
     }
 }
 
@@ -108,8 +103,8 @@ where
                 Err(nom::Err::Incomplete(_)) => {
                     let _ = self.reader.read_buf(&mut self.read_buffer).await?;
                 }
-                Err(nom::Err::Error(err)) => break Err(Error::Nom(err)),
-                Err(nom::Err::Failure(err)) => break Err(Error::Nom(err)),
+                Err(nom::Err::Error(err)) => break Err(Error::Wire(wire::Error::Nom(err))),
+                Err(nom::Err::Failure(err)) => break Err(Error::Wire(wire::Error::Nom(err))),
             }
         }
     }

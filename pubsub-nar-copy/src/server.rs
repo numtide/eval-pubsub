@@ -18,7 +18,7 @@ impl From<wire::ValidPathInfo> for nar_copy::NarInfo {
     fn from(value: wire::ValidPathInfo) -> Self {
         nar_copy::NarInfo {
             store_path: (&value.path).into(),
-            nar_hash: (&value.info.nar_hash).into(),
+            nar_hash: value.info.nar_hash.to_plain(),
             nar_size: value.info.nar_size,
             reference: value
                 .info
@@ -50,7 +50,7 @@ impl TryFrom<nar_copy::NarInfo> for wire::ValidPathInfo {
                     Some(deriver) => deriver.try_into().map_err(|e| format!("{}", e))?,
                     None => wire::OptStorePath::Nothing,
                 },
-                nar_hash: NarHash::from_plain(value.nar_hash)?,
+                nar_hash: value.nar_hash.try_into().map_err(|e| format!("{}", e))?,
                 references: value
                     .reference
                     .into_iter()

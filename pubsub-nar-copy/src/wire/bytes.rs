@@ -21,7 +21,7 @@ pub fn with_bytes<I, O, E: nom::error::ParseError<I>, F>(
 ) -> impl nom::Parser<I, Output = O, Error = E>
 where
     F: nom::Parser<I, Error = E, Output = O>,
-    I: nom::Input<Item = u8> + std::fmt::Debug,
+    I: nom::Input<Item = u8>,
 {
     WithBytes {
         parser,
@@ -34,7 +34,7 @@ pub fn with_bytes_unpadded<I, O, E: nom::error::ParseError<I>, F>(
 ) -> impl nom::Parser<I, Output = O, Error = E>
 where
     F: nom::Parser<I, Error = E, Output = O>,
-    I: nom::Input<Item = u8> + std::fmt::Debug,
+    I: nom::Input<Item = u8>,
 {
     WithBytes {
         parser,
@@ -54,7 +54,7 @@ where
 
 impl<I, F> nom::Parser<I> for WithBytes<F>
 where
-    I: nom::Input<Item = u8> + std::fmt::Debug,
+    I: nom::Input<Item = u8>,
     F: nom::Parser<I>,
     F::Error: nom::error::ParseError<I>,
 {
@@ -65,11 +65,6 @@ where
     where
         OM: nom::OutputMode,
     {
-        // log::debug!(
-        //     "reading bytes from {:?}",
-        //     &input.take(min(20, input.input_len()))
-        // );
-
         let (i, mut size) = nom::number::u64(Endianness::Little).process::<nom::OutputM<
             nom::Emit,
             OM::Error,

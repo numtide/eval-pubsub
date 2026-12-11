@@ -1,52 +1,38 @@
 use std::io::{Cursor, Write as _};
 
+use base64::Engine;
 use bytes::{BufMut as _, BytesMut};
-use nom::{IResult, Parser as _};
+use nom::{Finish as _, IResult, Parser as _};
 
 use crate::wire::{self, Error, NixDeserialize, NixSerialize, ProtocolVersion};
 
 #[derive(PartialEq, Copy, Clone, Debug, Eq)]
 pub struct NarHash([u8; 32]);
 
-impl From<&NarHash> for String {
-    fn from(value: &NarHash) -> Self {
-        value.to_plain()
+impl<'a> TryFrom<&'a str> for NarHash {
+    type Error = Error<&'a [u8]>;
+
+    fn try_from(value: &'a str) -> Result<Self, Self::Error> {
+        nom::combinator::complete(deserialize_from_string())
+            .parse(value.as_bytes())
+            .finish()
+            .map(|(_, res)| res)
+    }
+}
+
+impl TryFrom<String> for NarHash {
+    type Error = Error<Vec<u8>>;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        NarHash::try_from(value.as_str()).map_err(|err| err.cloned())
     }
 }
 
 impl NarHash {
-    pub fn from_plain<B>(hash: B) -> Result<Self, String>
-    where
-        B: AsRef<str>,
-    {
-        let vec = base16::decode(hash.as_ref()).map_err(|err| err.to_string())?;
-        let array = vec.try_into().map_err(|err| format!("{:?}", err))?;
-        Ok(NarHash(array))
-    }
-
-    pub fn from_sri<B>(hash: B) -> Self
-    where
-        B: AsRef<str>,
-    {
-        let mut hash = hash.as_ref();
-        assert!(hash.starts_with("sha256-"));
-        hash = &hash[7..];
-
-        let mut decoder = base64::read::DecoderReader::new(
-            Cursor::new(hash),
-            &base64::engine::general_purpose::STANDARD,
-        );
-        let mut hash = BytesMut::with_capacity(32).writer();
-        std::io::copy(&mut decoder, &mut hash).unwrap();
-        let hash = hash.into_inner();
-
-        Self(hash.as_ref().try_into().unwrap())
-    }
-
     pub fn to_sri(&self) -> String {
         let mut enc =
             base64::write::EncoderStringWriter::new(&base64::engine::general_purpose::STANDARD);
-        enc.write_all(&self.0).unwrap();
+        enc.write_all(&self.0).expect("write to String to succeed");
 
         format!("sha256-{}", enc.into_inner())
     }
@@ -56,13 +42,40 @@ impl NarHash {
     }
 }
 
+fn deserialize_from_string<'a>()
+-> impl nom::Parser<&'a [u8], Output = NarHash, Error = Error<&'a [u8]>> {
+    let sha256_hash = (
+        nom::bytes::complete::tag("sha256-"),
+        nom::combinator::rest
+            .map(ToOwned::to_owned)
+            .map_res(|bytes| String::from_utf8(bytes).into())
+            .map_res(|bytes| {
+                let mut hash = Vec::with_capacity(32);
+                base64::engine::general_purpose::STANDARD
+                    .decode_vec(bytes, &mut hash)
+                    .map(|_| hash)
+            })
+            .map_res(|hash| {
+                hash.try_into()
+                    .map_err(|_| wire::NarHashError::WrongSize(32))
+                    .map(|data| NarHash(data))
+            }),
+    )
+        .map(|(_, hash)| hash);
+    let plain_hash = nom::combinator::rest
+        .map(ToOwned::to_owned)
+        .map_res(|bytes| String::from_utf8(bytes).into())
+        .map_res(|hash| base16::decode(&hash))
+        .map(|hash| NarHash(hash.try_into().unwrap()));
+
+    nom::branch::alt((sha256_hash, plain_hash))
+}
+
 impl<'a> NixDeserialize<'a> for NarHash {
     fn deserialize(
-        protocol_version: ProtocolVersion,
+        _protocol_version: ProtocolVersion,
     ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
-        String::deserialize(protocol_version)
-            .map(|hash| base16::decode(&hash).unwrap())
-            .map(|hash| NarHash(hash.try_into().unwrap()))
+        wire::bytes::with_bytes(deserialize_from_string())
     }
 }
 
@@ -80,7 +93,8 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        let nar_hash = NarHash::from_sri("sha256-AmhLoypwXno60vijTiT5CzovprGfQuHb4RyjjUY5seA=");
+        let nar_hash =
+            NarHash::try_from("sha256-AmhLoypwXno60vijTiT5CzovprGfQuHb4RyjjUY5seA=").unwrap();
 
         let mut nar_hash_bytes = BytesMut::new();
 

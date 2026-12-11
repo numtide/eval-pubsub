@@ -17,7 +17,7 @@ mod unkeyed_valid_path_info;
 mod valid_path_info;
 mod verbosity;
 
-use std::borrow::Borrow;
+use std::{borrow::Borrow, rc::Rc};
 
 use ::bytes::{BufMut, BytesMut};
 use nom::Parser as _;
@@ -40,11 +40,96 @@ pub use valid_path_info::*;
 pub use verbosity::*;
 
 #[derive(thiserror::Error, Debug, Clone)]
+pub enum NarHashError {
+    #[error("invalid base 16 data: {0:?}")]
+    InvalidBase16(base16::DecodeError),
+    #[error("invalid base 64 data: {0:?}")]
+    InvalidBase64(base64::DecodeError),
+    #[error("wrong size, wanted {0}")]
+    WrongSize(usize),
+}
+
+#[derive(thiserror::Error, Debug, Clone)]
+pub struct Pos<I, E> {
+    pub input: I,
+    pub kind: nom::error::ErrorKind,
+    pub error: E,
+}
+
+#[derive(thiserror::Error, Debug, Clone)]
 pub enum Error<I> {
     #[error("nom error {0:?}")]
     Nom(nom::error::Error<I>),
     #[error("utf8 failure")]
-    Utf8,
+    Utf8(Pos<I, std::string::FromUtf8Error>),
+    #[error("invalid store path hash")]
+    StorePath(Pos<I, ()>),
+    #[error("invalid nar hash ")]
+    NarHash(Pos<I, NarHashError>),
+}
+
+impl<I> nom::error::FromExternalError<I, std::string::FromUtf8Error> for Error<I> {
+    fn from_external_error(
+        input: I,
+        kind: nom::error::ErrorKind,
+        e: std::string::FromUtf8Error,
+    ) -> Self {
+        Error::Utf8(Pos {
+            input,
+            kind,
+            error: e,
+        })
+    }
+}
+
+impl<I> nom::error::FromExternalError<I, base16::DecodeError> for Error<I> {
+    fn from_external_error(input: I, kind: nom::error::ErrorKind, e: base16::DecodeError) -> Self {
+        Error::NarHash(Pos {
+            input,
+            kind,
+            error: NarHashError::InvalidBase16(e),
+        })
+    }
+}
+
+impl<I> nom::error::FromExternalError<I, base64::DecodeError> for Error<I> {
+    fn from_external_error(input: I, kind: nom::error::ErrorKind, e: base64::DecodeError) -> Self {
+        Error::NarHash(Pos {
+            input,
+            kind,
+            error: NarHashError::InvalidBase64(e),
+        })
+    }
+}
+
+impl<I> nom::error::FromExternalError<I, NarHashError> for Error<I> {
+    fn from_external_error(input: I, kind: nom::error::ErrorKind, e: NarHashError) -> Self {
+        Error::NarHash(Pos {
+            input,
+            kind,
+            error: e,
+        })
+    }
+}
+
+impl<E> Pos<&[u8], E> {
+    fn cloned(self) -> Pos<Vec<u8>, E> {
+        Pos {
+            input: self.input.to_owned(),
+            kind: self.kind,
+            error: self.error,
+        }
+    }
+}
+
+impl<I, E> Pos<I, E> {
+    fn append(input: I, kind: nom::error::ErrorKind, other: Self) -> Self {
+        Self {
+            input,
+            kind,
+            error: other.error,
+        }
+    }
 }
 
 impl<I> nom::error::ParseError<I> for Error<I> {
@@ -54,8 +139,10 @@ impl<I> nom::error::ParseError<I> for Error<I> {
 
     fn append(input: I, kind: nom::error::ErrorKind, other: Self) -> Self {
         match other {
-            Error::Nom(error) => Self::Nom(nom::error::Error::append(input, kind, error)),
-            Error::Utf8 => Self::from_error_kind(input, kind),
+            Self::Nom(error) => Self::Nom(nom::error::Error::append(input, kind, error)),
+            Self::Utf8(pos) => Self::Utf8(Pos::append(input, kind, pos)),
+            Error::StorePath(pos) => Self::StorePath(Pos::append(input, kind, pos)),
+            Error::NarHash(pos) => Self::NarHash(Pos::append(input, kind, pos)),
         }
     }
 }
@@ -64,8 +151,10 @@ impl Error<&[u8]> {
     /// Converts `Error<&I>` into `Error<I::Owned>` by cloning.
     pub fn cloned(self) -> Error<Vec<u8>> {
         match self {
-            Error::Nom(error) => Error::Nom(error.into()),
-            Error::Utf8 => Error::Utf8,
+            Self::Nom(error) => Error::Nom(error.cloned()),
+            Self::Utf8(pos) => Error::Utf8(pos.cloned()),
+            Error::StorePath(pos) => Error::StorePath(pos.cloned()),
+            Error::NarHash(pos) => Error::NarHash(pos.cloned()),
         }
     }
 }
