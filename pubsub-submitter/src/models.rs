@@ -265,7 +265,9 @@ pub mod proto_conversion {
                         .into_iter()
                         .map(|store_path| store_path.try_into())
                         .collect::<Result<Vec<_>, _>>()
-                        .map_err(|err: String| ProtocolError::field_invalid(&["inputs"], err))?,
+                        .map_err(|err| {
+                            ProtocolError::field_invalid(&["inputs"], format!("{}", err))
+                        })?,
                 }),
                 None => Err(ProtocolError::field_missing(&["type"])),
             }

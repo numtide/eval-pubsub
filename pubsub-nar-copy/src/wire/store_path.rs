@@ -6,7 +6,7 @@ use std::{
 use bytes::{BufMut as _, BytesMut};
 use itertools::Itertools;
 use nix_base32::{from_nix_base32, to_nix_base32};
-use nom::{AsBytes, IResult, Parser as _};
+use nom::{AsBytes, Finish as _, IResult, Parser as _};
 
 use crate::wire::{
     self, Error, NixDeserialize, NixSerialize, ProtocolVersion, StorePathHash, protocol_version,
@@ -19,39 +19,25 @@ pub struct StorePath {
     pub name: String,
 }
 
-impl TryFrom<&str> for StorePath {
-    type Error = String;
+impl<'a> TryFrom<&'a str> for StorePath {
+    type Error = wire::Error<&'a [u8]>;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        let (string, store_dir) = if let Some(last_slash) = value.rfind('/') {
-            // probably absolute
-            let store_dir = value[0..last_slash].to_string();
-            (&value[last_slash + 1..], Some(store_dir))
-        } else {
-            (value, None)
-        };
-
-        let first_dash = string.find('-').expect("a dash in the store path");
-        let hash = from_nix_base32(&string[0..first_dash])
-            .expect("a valid base32 encoded hash")
-            .try_into()
-            .expect("a hash of length 160 bits (20 bytes)");
-
-        let name = string[first_dash + 1..].to_string();
-
-        Ok(Self {
-            store_dir,
-            hash,
-            name,
-        })
+    fn try_from(value: &'a str) -> Result<Self, Self::Error> {
+        nom::combinator::complete(deserialize_from_string())
+            .parse(value.as_bytes())
+            .finish()
+            .map(|(_, res)| res)
     }
 }
 
 impl TryFrom<String> for StorePath {
-    type Error = String;
+    type Error = wire::Error<Vec<u8>>;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        value.as_str().try_into()
+        value
+            .as_str()
+            .try_into()
+            .map_err(|err: wire::Error<&[u8]>| err.cloned())
     }
 }
 
@@ -106,57 +92,62 @@ fn parse_string<'a>(input: &'a [u8]) -> IResult<&'a [u8], String, Error<&'a [u8]
     Ok((input, string))
 }
 
+fn deserialize_from_string<'a>()
+-> impl nom::Parser<&'a [u8], Output = StorePath, Error = Error<&'a [u8]>> {
+    |input: &'a [u8]| {
+        let (store_dir, path) = if nom::character::anychar(input)?.1 == '/' {
+            log::trace!("have store dir");
+            let (input, parts): (_, Vec<&'a [u8]>) = nom::multi::separated_list1(
+                nom::character::complete::char('/'),
+                nom::bytes::complete::take_till(|c| c == '/' as u8),
+            )
+            .parse(&input[1..])?;
+            let _ = nom::combinator::eof(input)?;
+
+            let (path, store_dir) = parts.split_last().expect("non empty list, unreachable");
+            let store_dir: String = ["/"]
+                .into_iter()
+                .chain(
+                    store_dir
+                        .into_iter()
+                        .map(|b| unsafe { str::from_utf8_unchecked(b) })
+                        .intersperse("/"),
+                )
+                .collect();
+
+            (Some(store_dir), *path)
+        } else {
+            (None, input)
+        };
+
+        let (input, (hash, name)) = nom::sequence::separated_pair(
+            nom::bytes::complete::is_a("0123456789abcdfghijklmnpqrsvwxyz"),
+            nom::character::char('-'),
+            parse_string,
+        )
+        .parse(path)?;
+
+        let hash: [u8; 20] = from_nix_base32(unsafe { str::from_utf8_unchecked(hash) })
+            .expect("a valid base32 encoded hash")
+            .try_into()
+            .expect("a hash of length 160 bits (20 bytes)");
+
+        Ok((
+            input,
+            StorePath {
+                store_dir: store_dir,
+                hash: StorePathHash { hash },
+                name,
+            },
+        ))
+    }
+}
+
 impl<'a> NixDeserialize<'a> for StorePath {
     fn deserialize(
         _protocol_version: ProtocolVersion,
     ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
-        wire::bytes::with_bytes(|input: &'a [u8]| {
-            let (store_dir, path) = if nom::character::anychar(input)?.1 == '/' {
-                log::trace!("have store dir");
-                let (input, parts): (_, Vec<&'a [u8]>) = nom::multi::separated_list1(
-                    nom::character::complete::char('/'),
-                    nom::bytes::complete::take_till(|c| c == '/' as u8),
-                )
-                .parse(&input[1..])?;
-                let _ = nom::combinator::eof(input)?;
-
-                let (path, store_dir) = parts.split_last().expect("non empty list, unreachable");
-                let store_dir: String = ["/"]
-                    .into_iter()
-                    .chain(
-                        store_dir
-                            .into_iter()
-                            .map(|b| unsafe { str::from_utf8_unchecked(b) })
-                            .intersperse("/"),
-                    )
-                    .collect();
-
-                (Some(store_dir), *path)
-            } else {
-                (None, input)
-            };
-
-            let (input, (hash, name)) = nom::sequence::separated_pair(
-                nom::bytes::complete::is_a("0123456789abcdfghijklmnpqrsvwxyz"),
-                nom::character::char('-'),
-                parse_string,
-            )
-            .parse(path)?;
-
-            let hash: [u8; 20] = from_nix_base32(unsafe { str::from_utf8_unchecked(hash) })
-                .expect("a valid base32 encoded hash")
-                .try_into()
-                .expect("a hash of length 160 bits (20 bytes)");
-
-            Ok((
-                input,
-                Self {
-                    store_dir: store_dir,
-                    hash: StorePathHash { hash },
-                    name,
-                },
-            ))
-        })
+        wire::bytes::with_bytes(deserialize_from_string())
     }
 }
 

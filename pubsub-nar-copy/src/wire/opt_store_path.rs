@@ -10,17 +10,17 @@ pub enum OptStorePath {
 }
 
 impl TryFrom<String> for OptStorePath {
-    type Error = String;
+    type Error = Error<Vec<u8>>;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        TryFrom::try_from(value.as_str())
+        TryFrom::try_from(value.as_str()).map_err(|err: Error<&[u8]>| err.cloned())
     }
 }
 
-impl TryFrom<&str> for OptStorePath {
-    type Error = String;
+impl<'a> TryFrom<&'a str> for OptStorePath {
+    type Error = Error<&'a [u8]>;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn try_from(value: &'a str) -> Result<Self, Self::Error> {
         if value.is_empty() {
             Ok(OptStorePath::Nothing)
         } else {
