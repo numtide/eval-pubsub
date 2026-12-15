@@ -62,10 +62,24 @@ pub enum Error<I> {
     Nom(nom::error::Error<I>),
     #[error("utf8 failure")]
     Utf8(Pos<I, std::string::FromUtf8Error>),
-    #[error("invalid store path hash")]
+    #[error("invalid store path hash {0:?}")]
     StorePath(Pos<I, ()>),
-    #[error("invalid nar hash ")]
+    #[error("invalid nar hash {0:?}")]
     NarHash(Pos<I, NarHashError>),
+    #[error("invalid operation {0:?}")]
+    Operation(Pos<I, u64>),
+    #[error("invalid protocol version {0:?}")]
+    ProtocolVersion(Pos<I, (u8, u8)>),
+}
+
+impl<I> nom::error::FromExternalError<I, (u8, u8)> for Error<I> {
+    fn from_external_error(input: I, kind: nom::error::ErrorKind, e: (u8, u8)) -> Self {
+        Error::ProtocolVersion(Pos {
+            input,
+            kind,
+            error: e,
+        })
+    }
 }
 
 impl<I> nom::error::FromExternalError<I, std::string::FromUtf8Error> for Error<I> {
@@ -143,6 +157,8 @@ impl<I> nom::error::ParseError<I> for Error<I> {
             Self::Utf8(pos) => Self::Utf8(Pos::append(input, kind, pos)),
             Error::StorePath(pos) => Self::StorePath(Pos::append(input, kind, pos)),
             Error::NarHash(pos) => Self::NarHash(Pos::append(input, kind, pos)),
+            Error::Operation(pos) => Error::Operation(Pos::append(input, kind, pos)),
+            Error::ProtocolVersion(pos) => Error::ProtocolVersion(Pos::append(input, kind, pos)),
         }
     }
 }
@@ -155,6 +171,8 @@ impl Error<&[u8]> {
             Self::Utf8(pos) => Error::Utf8(pos.cloned()),
             Error::StorePath(pos) => Error::StorePath(pos.cloned()),
             Error::NarHash(pos) => Error::NarHash(pos.cloned()),
+            Error::Operation(pos) => Error::Operation(pos.cloned()),
+            Error::ProtocolVersion(pos) => Error::ProtocolVersion(pos.cloned()),
         }
     }
 }

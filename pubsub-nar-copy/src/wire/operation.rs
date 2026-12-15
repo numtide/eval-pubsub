@@ -1,7 +1,7 @@
 use bytes::{BufMut as _, BytesMut};
 use nom::{IResult, Parser as _, number::Endianness};
 
-use crate::wire::{Error, NixDeserialize, NixSerialize, ProtocolVersion};
+use crate::wire::{self, Error, NixDeserialize, NixSerialize, ProtocolVersion};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Operation {
@@ -38,7 +38,7 @@ pub enum Operation {
 }
 
 impl TryFrom<u64> for Operation {
-    type Error = String;
+    type Error = u64;
 
     // \([^ ]+\) = \([[:digit:]]+\),$ → \2 => Ok(Operation::\1),
     fn try_from(value: u64) -> Result<Self, Self::Error> {
@@ -73,7 +73,7 @@ impl TryFrom<u64> for Operation {
             45 => Ok(Operation::AddBuildLog),
             46 => Ok(Operation::BuildPathsWithResults),
             47 => Ok(Operation::AddPermRoot),
-            _ => Err(format!("invalid operation number {}", value)),
+            _ => Err(value),
         }
     }
 }

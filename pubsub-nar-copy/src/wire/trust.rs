@@ -10,13 +10,13 @@ pub enum Trust {
 }
 
 impl TryFrom<u64> for Trust {
-    type Error = String;
+    type Error = u64;
 
     fn try_from(value: u64) -> Result<Self, Self::Error> {
         match value {
             1 => Ok(Self::Trusted),
             2 => Ok(Self::NotTrusted),
-            _ => Err(format!("invalid trust state {}", value)),
+            _ => Err(value),
         }
     }
 }

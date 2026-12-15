@@ -21,14 +21,14 @@ impl Default for ProtocolVersion {
 }
 
 impl TryFrom<u64> for ProtocolVersion {
-    type Error = String;
+    type Error = (u8, u8);
 
     fn try_from(value: u64) -> Result<Self, Self::Error> {
         let major = (value >> 8 & 0xff) as u8;
         let minor = (value & 0xff) as u8;
 
         if major != 1 {
-            Err(String::from("protocol version major isn't 1"))
+            Err((major, minor))
         } else {
             Ok(Self { major, minor })
         }
@@ -73,7 +73,7 @@ impl<'a> NixDeserialize<'a> for ProtocolVersion {
     fn deserialize(
         _protocol_version: ProtocolVersion,
     ) -> impl nom::Parser<&'a [u8], Output = Self, Error = Error<&'a [u8]>> {
-        nom::number::u64(Endianness::Little).map(|major_minor| Self::try_from(major_minor).unwrap())
+        nom::number::u64(Endianness::Little).map_res(|major_minor| Self::try_from(major_minor))
     }
 }
 

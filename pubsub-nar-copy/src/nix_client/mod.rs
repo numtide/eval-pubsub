@@ -35,8 +35,10 @@ const CHUNK_SIZE: u64 = 1024 * 1024;
 pub enum Error {
     #[error("IO error {0:?}")]
     Io(#[from] std::io::Error),
-    #[error("other error \"{0}\"")]
-    Other(String),
+    #[error("invalid protocol version {major}.{minor}")]
+    InvalidProtocolVersion { major: u8, minor: u8 },
+    #[error("invalid trust {trust}")]
+    InvalidTrust { trust: u64 },
     #[error("framing error {0:?}")]
     Framed(#[from] framed::Error),
     #[error("daemon error {0:?}")]
@@ -97,7 +99,9 @@ where
         assert_eq!(magic, MAGIC_2);
 
         let daemon_protocol_version = nix_socket.read_u64_le().await?;
-        let daemon_protocol_version = daemon_protocol_version.try_into().map_err(Error::Other)?;
+        let daemon_protocol_version = daemon_protocol_version
+            .try_into()
+            .map_err(|(major, minor)| Error::InvalidProtocolVersion { major, minor })?;
 
         nix_socket.write_u64_le(PROTOCOL_VERSION.into()).await?;
         nix_socket.flush().await?;
@@ -120,7 +124,7 @@ where
             .get_u64_le()
             .await?
             .try_into()
-            .map_err(Error::Other)?;
+            .map_err(|trust| Error::InvalidTrust { trust })?;
 
         let mut this = Self {
             protocol_version,
