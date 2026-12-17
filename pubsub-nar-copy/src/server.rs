@@ -1,17 +1,20 @@
-use bytes::{BufMut as _, BytesMut};
-use pubsub_proto::pubsub::nar_copy::{self, nar_copy_server};
+use async_stream::stream;
+use futures::{Stream, StreamExt as _};
+use pubsub_proto::pubsub::nar_copy::{self, NarInfo, nar_copy_server};
 use pubsub_util::job_set::JobSet;
-use std::sync::Arc;
-use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    net::UnixStream,
-    sync::{RwLock, mpsc},
+use std::{
+    collections::{HashMap, HashSet},
+    net::SocketAddr,
+    pin::Pin,
+    sync::Arc,
 };
+use tokio::sync::{RwLock, SetOnce, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::{
-    nix_client::{self, NixClient},
-    wire::{self, NarHash, ValidPathInfo},
+    nar_source::NarSource,
+    nix_client::{self},
+    wire::{self, NarHash},
 };
 
 impl From<wire::ValidPathInfo> for nar_copy::NarInfo {
@@ -81,8 +84,6 @@ impl TryFrom<nar_copy::NarInfo> for wire::ValidPathInfo {
 pub enum Error {
     #[error("Nix daemon error {0}")]
     NixError(#[from] nix_client::Error),
-    #[error("no such hash {0:?}")]
-    NoSuchHash(wire::StorePathHash),
     #[error("during value conversion {0:}")]
     TryFrom(String),
 }
@@ -91,10 +92,6 @@ impl From<Error> for tonic::Status {
     fn from(value: Error) -> Self {
         match value {
             Error::NixError(error) => tonic::Status::internal(error.to_string()),
-            Error::NoSuchHash(store_path_hash) => tonic::Status::not_found(format!(
-                "no such hash {}",
-                Into::<String>::into(store_path_hash)
-            )),
             Error::TryFrom(error) => {
                 tonic::Status::internal(format!("{} during value conversion", error))
             }
@@ -102,55 +99,93 @@ impl From<Error> for tonic::Status {
     }
 }
 
-pub struct NarCopyService<RW> {
-    nix_client: Arc<RwLock<NixClient<RW>>>,
+type NarStream = Pin<Box<dyn Stream<Item = nar_copy::NarChunk> + Send + Sync>>;
+type RequestId = u64;
+
+pub struct NarCopyService {
     job_set: JobSet,
+    nar_sources: Vec<Box<dyn NarSource + Send + Sync>>,
+    request_counter: RequestId,
+    pending_nar_uploads: Arc<RwLock<HashSet<RequestId>>>,
+    running_nar_uploads: Arc<RwLock<HashMap<RequestId, NarStream>>>,
+    nar_uploads:
+        Arc<RwLock<HashMap<u64, SetOnce<(Option<NarStream>, nar_copy::StreamNarResponse)>>>>,
+    connected_clients: Arc<RwLock<HashMap<SocketAddr, mpsc::Sender<nar_copy::StreamNarRequest>>>>,
 }
 
-impl NarCopyService<UnixStream> {
-    pub async fn new_default_socket() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let nix_socket = NixClient::connect_unix_default().await?;
-        let nix_client = NixClient::handshake(nix_socket).await?;
-
-        Ok(Self {
-            nix_client: Arc::new(RwLock::new(nix_client)),
+impl NarCopyService {
+    pub async fn new<I>(nar_sources: I) -> Self
+    where
+        I: IntoIterator<Item = Box<dyn NarSource + Send + Sync>>,
+    {
+        Self {
             job_set: JobSet::new(),
-        })
+            nar_sources: nar_sources.into_iter().collect(),
+            request_counter: 0u64,
+            nar_uploads: Arc::new(RwLock::new(HashMap::new())),
+            connected_clients: Arc::new(RwLock::new(HashMap::new())),
+            pending_nar_uploads: Arc::new(RwLock::new(HashSet::new())),
+            running_nar_uploads: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    async fn download_nar(&self, hash: NarHash) -> Option<(NarInfo, NarStream)> {
+        for (client, channel) in self.connected_clients.read().await.iter() {
+            let set_once = SetOnce::new();
+
+            self.nar_uploads.write().await.insert(0, set_once);
+
+            channel.send(nar_copy::StreamNarRequest {
+                request_id: 0,
+                hash: hash.to_plain(),
+                nar_info_only: false,
+            });
+
+            let set_once = self.nar_uploads.write().await.remove(&0).expect("cell");
+            let _ = set_once.wait().await;
+            let (nar, mut result) = set_once.into_inner().unwrap();
+
+            match result.r#type.as_mut().expect("response type") {
+                nar_copy::stream_nar_response::Type::Error(error) => return None,
+                nar_copy::stream_nar_response::Type::Success(success) => {
+                    return Some((success.nar_info.take().unwrap(), nar.expect("nar")));
+                }
+            }
+        }
+
+        return None;
     }
 }
 
 #[tonic::async_trait]
-impl<RW> nar_copy_server::NarCopy for NarCopyService<RW>
-where
-    RW: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
-{
+impl nar_copy_server::NarCopy for NarCopyService {
     async fn download_nar_info(
         &self,
         request: tonic::Request<nar_copy::DownloadNarInfoRequest>,
     ) -> std::result::Result<tonic::Response<nar_copy::DownloadNarInfoResponse>, tonic::Status>
     {
-        let mut nix_client = self.nix_client.write().await;
-        let hash: wire::StorePathHash = request.into_inner().hash.try_into().expect("valid hash");
+        let request = request.into_inner();
+        let hash: wire::StorePathHash = request.hash.try_into().expect("valid hash");
 
-        if let Some(path) = nix_client
-            .query_path_from_hash_part(hash)
-            .await
-            .map_err(Into::<Error>::into)?
-        {
-            if let Some(info) = nix_client
-                .query_path_info(&path)
-                .await
-                .map_err(Into::<Error>::into)?
-            {
-                Ok(tonic::Response::new(nar_copy::DownloadNarInfoResponse {
-                    nar_info: Some((ValidPathInfo { path, info }).into()),
-                }))
-            } else {
-                Err(Error::NoSuchHash(hash).into())
+        let into_tonic_result = |r: Result<Option<NarInfo>, Error>| {
+            r.map_err(|err| err.into()).and_then(|ok| match ok {
+                Some(nar_info) => Ok(tonic::Response::new(nar_copy::DownloadNarInfoResponse {
+                    nar_info: Some(nar_info.into()),
+                })),
+                None => Err(tonic::Status::not_found(format!(
+                    "hash {:?} not found",
+                    hash
+                ))),
+            })
+        };
+
+        for nar_source in &self.nar_sources {
+            if let Some(nar_info) = nar_source.download_nar_info(hash).await? {
+                return into_tonic_result(Ok(Some(nar_info)));
             }
-        } else {
-            Err(Error::NoSuchHash(hash).into())
         }
+
+        into_tonic_result(Ok(None))
     }
 
     type DownloadNarStream = ReceiverStream<Result<nar_copy::DownloadNarResponse, tonic::Status>>;
@@ -158,45 +193,41 @@ where
         &self,
         request: tonic::Request<nar_copy::DownloadNarRequest>,
     ) -> std::result::Result<tonic::Response<Self::DownloadNarStream>, tonic::Status> {
-        let mut nix_client = self.nix_client.write().await;
         let request = request.into_inner();
         let hash: wire::StorePathHash = request.hash.try_into().expect("valid hash");
         let chunk_size: u64 = request.chunk_size;
 
-        if let Some(path) = nix_client
-            .query_path_from_hash_part(hash)
-            .await
-            .map_err(Into::<Error>::into)?
-        {
-            let nar = nix_client
-                .nar_from_path(&path)
-                .await
-                .map_err(Into::<Error>::into)?;
+        let mut stream = None;
+        for nar_source in &self.nar_sources {
+            stream = nar_source.download_nar(hash, chunk_size).await?;
+            if stream.is_some() {
+                break;
+            }
+        }
 
-            let (tx, rx) = mpsc::channel(1);
+        match stream {
+            Some(mut stream) => {
+                let (tx, rx) = mpsc::channel(1);
 
-            self.job_set
-                .spawn(
-                    "download_nar",
-                    async move {
-                        for (ix, chunk) in nar.bytes.chunks(chunk_size as usize).enumerate() {
-                            tx.send(Ok(nar_copy::DownloadNarResponse {
-                                nar_chunk: Some(nar_copy::NarChunk {
-                                    offset: ix as u64 * chunk_size,
-                                    body: chunk.to_vec(),
-                                }),
-                            }))
-                            .await
-                            .expect("successful send over the mpsc");
-                        }
-                    },
-                    async {},
-                )
-                .await;
+                self.job_set
+                    .spawn(
+                        "download_nar",
+                        async move {
+                            while let Some(nar_chunk) = stream.next().await {
+                                tx.send(Ok(nar_copy::DownloadNarResponse {
+                                    nar_chunk: Some(nar_chunk),
+                                }))
+                                .await
+                                .expect("successful send over the mpsc");
+                            }
+                        },
+                        async {},
+                    )
+                    .await;
 
-            Ok(tonic::Response::new(ReceiverStream::new(rx)))
-        } else {
-            Err(Error::NoSuchHash(hash).into())
+                Ok(tonic::Response::new(ReceiverStream::new(rx)))
+            }
+            None => todo!(),
         }
     }
 
@@ -208,38 +239,106 @@ where
 
         match request.message().await {
             Ok(Some(nar_copy::UploadNarRequest {
-                r#type: Some(nar_copy::upload_nar_request::Type::NarInfo(nar_info)),
+                request_id,
+                nar_chunk: Some(nar_chunk),
             })) => {
-                log::debug!("received nar_info: {:?}", nar_info);
-
-                let mut nix_client = self.nix_client.write().await;
-                let nar_info: wire::ValidPathInfo = nar_info.try_into().map_err(Error::TryFrom)?;
-                let mut nar_buf: BytesMut = BytesMut::new();
-                nar_buf.resize(nar_info.info.nar_size as usize, 0);
-
-                while let Ok(Some(message)) = request.message().await {
-                    match message.r#type {
-                        Some(nar_copy::upload_nar_request::Type::NarChunk(nar_chunk)) => {
-                            // TODO slow, copying and needless allocation
-                            let start = nar_chunk.offset as usize;
-                            let end = nar_chunk.offset as usize + nar_chunk.body.len();
-                            let mut writer = nar_buf[start..end].writer();
-                            std::io::copy(&mut nar_chunk.body.as_slice(), &mut writer)?;
+                if self
+                    .pending_nar_uploads
+                    .write()
+                    .await
+                    .take(&request_id)
+                    .is_some()
+                {
+                    let s = stream! {
+                        yield nar_chunk;
+                        while let Ok(Some(nar_copy::UploadNarRequest {
+                            request_id,
+                            nar_chunk,
+                        })) = request.message().await {
+                            if let Some(nar_chunk) = nar_chunk {
+                                yield nar_chunk
+                            }
                         }
-                        _ => todo!(),
+                    };
+
+                    self.running_nar_uploads
+                        .write()
+                        .await
+                        .insert(request_id, Box::pin(s));
+
+                    Ok(tonic::Response::new(nar_copy::UploadNarResponse {}))
+                } else {
+                    Err(tonic::Status::failed_precondition(
+                        "no pending nar upload request with this request_id",
+                    ))
+                }
+            }
+            other => panic!("got upload nar request without a nar chunk {:?}", other),
+        }
+    }
+
+    type NarRequestsStream = ReceiverStream<Result<nar_copy::StreamNarRequest, tonic::Status>>;
+    async fn nar_requests(
+        &self,
+        request: tonic::Request<tonic::Streaming<nar_copy::StreamNarResponse>>,
+    ) -> Result<tonic::Response<Self::NarRequestsStream>, tonic::Status> {
+        let local_addr = request.local_addr().expect("local address for client");
+        let pending_nar_uploads = self.pending_nar_uploads.clone();
+        let running_nar_uploads = self.running_nar_uploads.clone();
+        let nar_uploads = self.nar_uploads.clone();
+
+        let (tx_1, mut rx_1) = mpsc::channel(1);
+        let (tx_2, rx_2) = mpsc::channel(1);
+
+        self.connected_clients
+            .write()
+            .await
+            .insert(local_addr, tx_1);
+
+        self.job_set.spawn(
+            "stream nar responses",
+            async move {
+                let mut request = request.into_inner();
+                while let Some(response) = request.message().await.unwrap() {
+                    let nar_stream = running_nar_uploads
+                        .write()
+                        .await
+                        .remove(&response.request_id);
+
+                    if nar_stream.is_some() {
+                        pending_nar_uploads
+                            .write()
+                            .await
+                            .remove(&response.request_id);
+                    }
+
+                    if let Some(set_once) = nar_uploads.read().await.get(&response.request_id) {
+                        set_once.set((nar_stream, response));
                     }
                 }
+            },
+            async {},
+        );
 
-                let nar: Vec<u8> = nar_buf.into();
-                let nar: wire::Nar = nar.into();
-                nix_client
-                    .add_to_store_nar(&nar_info, false, true, &nar)
-                    .await
-                    .map_err(Into::<Error>::into)?;
+        self.job_set.spawn(
+            "submit nar requests",
+            async move {
+                while let Some(stream_nar_request) = rx_1.recv().await {
+                    // tx_2.send(Ok(nar_copy::StreamNarResponse {
+                    //     request_id,
+                    //     r#type: Some(nar_copy::stream_nar_response::Type::Success(
+                    //         nar_copy::stream_nar_response::Success { nar_info: todo!() },
+                    //     )),
+                    // }))
+                    // .await
+                    // .unwrap()
+                    tx_2.send(Ok(stream_nar_request)).await.unwrap()
+                }
+            },
+            async {},
+        );
 
-                Ok(tonic::Response::new(nar_copy::UploadNarResponse {}))
-            }
-            other => panic!("expected nar_info, got {:?}", other),
-        }
+        Ok(tonic::Response::new(ReceiverStream::new(rx_2)))
+        // self.upload_nar(request)
     }
 }

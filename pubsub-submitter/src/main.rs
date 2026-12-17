@@ -10,7 +10,11 @@ pub mod schema;
 mod tests;
 
 use clap::Parser as _;
-use pubsub_nar_copy::server::NarCopyService;
+use pubsub_nar_copy::{
+    nar_source::{LocalNarSource, NarSource},
+    nix_client::NixClient,
+    server::NarCopyService,
+};
 use pubsub_proto::pubsub::{
     client::pub_sub_client_server::PubSubClientServer, nar_copy::nar_copy_server::NarCopyServer,
     server::pub_sub_server::PubSubServer,
@@ -35,7 +39,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let server = PubSubServer::new(svc.clone());
     let client_server = PubSubClientServer::new(svc);
-    let nar_copy_server = NarCopyServer::new(NarCopyService::new_default_socket().await?);
+    let nix_client = NixClient::handshake(NixClient::connect_unix_default().await?).await?;
+    let nar_sources =
+        [LocalNarSource::new(nix_client).boxed() as Box<dyn NarSource + Send + Sync + 'static>];
+    let nar_copy_server = NarCopyServer::new(NarCopyService::new(nar_sources).await);
     let mut routes = Routes::builder();
     routes.add_service(client_server.clone());
     routes.add_service(server.clone());
