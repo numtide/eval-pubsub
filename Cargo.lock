@@ -1422,7 +1422,9 @@ dependencies = [
  "env_logger",
  "log",
  "pubsub-nar-copy",
+ "pubsub-nix",
  "pubsub-proto",
+ "pubsub-util",
  "serde",
  "serde_json",
  "sysinfo",
@@ -1458,6 +1460,7 @@ dependencies = [
  "futures",
  "log",
  "pubsub-nar-copy",
+ "pubsub-nix",
  "pubsub-proto",
  "pubsub-util",
  "serde",
@@ -1487,6 +1490,7 @@ dependencies = [
  "log",
  "nix-base32",
  "nom",
+ "pubsub-nix",
  "pubsub-proto",
  "pubsub-util",
  "replace_with",
@@ -1497,6 +1501,29 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tonic",
+ "uuid",
+]
+
+[[package]]
+name = "pubsub-nix"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "base16",
+ "base64 0.23.1",
+ "bytes",
+ "deadpool",
+ "futures",
+ "itertools 0.15.0",
+ "log",
+ "nix-base32",
+ "nom",
+ "pubsub-proto",
+ "pubsub-util",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
 ]
 
 [[package]]
@@ -1504,6 +1531,7 @@ name = "pubsub-proto"
 version = "0.1.0"
 dependencies = [
  "async-stream",
+ "bytes",
  "prost",
  "prost-types",
  "rand 0.8.8",
@@ -1534,6 +1562,7 @@ dependencies = [
  "log",
  "prost-types",
  "pubsub-nar-copy",
+ "pubsub-nix",
  "pubsub-proto",
  "pubsub-util",
  "serde",
@@ -1557,6 +1586,8 @@ dependencies = [
  "env_logger",
  "log",
  "tokio",
+ "tonic",
+ "uuid",
 ]
 
 [[package]]

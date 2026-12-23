@@ -1,21 +1,22 @@
-use std::{cmp::min, collections::HashSet, fmt, path::PathBuf};
+use std::{cmp::min, collections::HashSet, fmt, ops::DerefMut as _, path::PathBuf};
 
+use ::deadpool::managed;
+use async_stream::stream;
+use bytes::Bytes;
+use futures::{Stream, StreamExt, stream};
 use pubsub_util::measure_speed;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
     net::UnixStream,
 };
 
-use crate::{framed, wire};
-
 use crate::{
     framed::{FramedNixReader, FramedNixWriter},
     wire::{Nar, NixError, Operation, StorePath, Trust, UnkeyedValidPathInfo},
 };
 
-pub mod deadpool;
-
-pub use deadpool::Pool;
+pub mod framed;
+pub mod wire;
 
 const MAGIC_1: u64 = 0x6e697863;
 const MAGIC_2: u64 = 0x6478696f;
@@ -29,7 +30,117 @@ const STDERR_START_ACTIVITY: u64 = 0x53545254;
 const STDERR_STOP_ACTIVITY: u64 = 0x53544f50;
 const STDERR_RESULT: u64 = 0x52534c54;
 
-const CHUNK_SIZE: u64 = 1024 * 1024;
+pub struct Manager {
+    socket_path: PathBuf,
+}
+
+impl Manager {
+    pub fn builder<S, W>(socket_path: S) -> managed::PoolBuilder<Manager, W>
+    where
+        S: Into<PathBuf>,
+        W: From<managed::Object<Manager>>,
+    {
+        managed::Pool::builder(Manager {
+            socket_path: socket_path.into(),
+        })
+    }
+}
+
+impl managed::Manager for Manager {
+    type Type = NixClient<UnixStream>;
+    type Error = Error;
+
+    async fn create(&self) -> Result<NixClient<UnixStream>, Error> {
+        let socket = UnixStream::connect(&self.socket_path).await?;
+        let nix_client = NixClient::handshake(socket).await?;
+        Ok(nix_client)
+    }
+
+    async fn recycle(
+        &self,
+        _: &mut NixClient<UnixStream>,
+        _: &managed::Metrics,
+    ) -> managed::RecycleResult<Error> {
+        Ok(())
+    }
+}
+
+pub type Pool = managed::Pool<Manager>;
+
+pub struct NarStream {
+    cursor: usize,
+    client: managed::Object<Manager>,
+    done: bool,
+    deserializer: wire::NarDeserializer,
+}
+
+impl NarStream {
+    pub fn new(client: managed::Object<Manager>) -> Self {
+        Self {
+            cursor: 0,
+            client,
+            done: false,
+            deserializer: wire::NarDeserializer::new(),
+        }
+    }
+
+    pub fn finalize(self) {
+        if !self.done {
+            managed::Object::take(self.client);
+        }
+    }
+}
+
+impl Stream for NarStream {
+    type Item = Bytes;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        let this = self.deref_mut();
+        let client = this.client.as_mut();
+
+        if this.done {
+            return std::task::Poll::Ready(None);
+        }
+
+        match std::pin::pin!(
+            client
+                .nix_socket_r
+                .reader
+                .read_buf(&mut client.nix_socket_r.read_buffer)
+        )
+        .poll(cx)
+        {
+            std::task::Poll::Ready(_) => {
+                match this.deserializer.parse(&client.nix_socket_r.read_buffer) {
+                    Ok((input, done)) => {
+                        this.done = done;
+
+                        let read_bytes = client
+                            .nix_socket_r
+                            .read_buffer
+                            .split_to(client.nix_socket_r.read_buffer.len() - input.len());
+                        if read_bytes.is_empty() {
+                            self.poll_next(cx)
+                        } else {
+                            std::task::Poll::Ready(Some(read_bytes.freeze()))
+                        }
+                    }
+                    Err(nom::Err::Incomplete(_)) => unreachable!(),
+                    Err(nom::Err::Error(err)) => {
+                        panic!("got error during stream unfolding {:?}", err);
+                    }
+                    Err(nom::Err::Failure(err)) => {
+                        panic!("got error during stream unfolding {:?}", err)
+                    }
+                }
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+}
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
@@ -219,38 +330,16 @@ where
         }
     }
 
-    pub async fn nar_from_path(&mut self, store_path: &StorePath) -> Result<Nar, Error> {
-        self.write_operation(&Operation::NarFromPath).await?;
-
-        self.nix_socket_w
-            .write(self.protocol_version, store_path)
-            .await?;
-
-        self.flush().await?;
-
-        let (size, speed, nar): (_, _, Nar) = measure_speed::<_, _, Error>(async {
-            let nar = self.nix_socket_r.nar_read().await?;
-            Ok((nar.bytes.len(), nar))
-        })
-        .await?;
-
-        log::debug!(
-            "read {} ({:.2}) from Nix at {:.2} MiB/s",
-            store_path,
-            size,
-            speed
-        );
-
-        Ok(nar)
-    }
-
-    pub async fn add_to_store_nar(
+    pub async fn add_to_store_nar<S>(
         &mut self,
         info: &wire::ValidPathInfo,
         repair: bool,
         dont_check_sigs: bool,
-        nar: &Nar,
-    ) -> Result<(), Error> {
+        nar: &mut S,
+    ) -> Result<(), Error>
+    where
+        S: Stream<Item = Bytes> + Unpin,
+    {
         if self.protocol_version < wire::ProtocolVersion::from_parts(1, 23) {
             panic!("protocol version < 1.23 isn't supported for \"add_to_store_nar\"")
         }
@@ -267,13 +356,16 @@ where
             .write(self.protocol_version, &dont_check_sigs)
             .await?;
 
-        let bytes = nar.bytes.as_slice();
-
         let (size, speed, _) = measure_speed::<_, _, Error>(async {
-            for chunk in bytes.chunks(CHUNK_SIZE as usize) {
+            let mut total = 0;
+            while let Some(chunk) = nar.next().await {
+                total += chunk.len();
                 match self
                     .nix_socket_w
-                    .write(self.protocol_version, &wire::bytes::Unpadded(chunk))
+                    .write(
+                        self.protocol_version,
+                        &wire::bytes::Unpadded(chunk.as_ref()),
+                    )
                     .await
                 {
                     Ok(ok) => Ok(ok),
@@ -287,8 +379,7 @@ where
             self.nix_socket_w
                 .write(self.protocol_version, &0u64)
                 .await?;
-
-            Ok((bytes.len(), ()))
+            Ok((total, ()))
         })
         .await?;
 
@@ -356,8 +447,42 @@ where
     }
 }
 
+impl NixClient<()> {
+    pub async fn nar_from_path(
+        mut this_obj: managed::Object<Manager>,
+        store_path: &StorePath,
+    ) -> Result<NarStream, Error> {
+        let this = this_obj.as_mut();
+        this.write_operation(&Operation::NarFromPath).await?;
+
+        this.nix_socket_w
+            .write(this.protocol_version, store_path)
+            .await?;
+
+        this.flush().await?;
+
+        // let (size, speed, nar): (_, _, Nar) = measure_speed::<_, _, Error>(async {
+        //     let nar = this.nix_socket_r.nar_read().await?;
+        //     Ok((nar.bytes.len(), nar))
+        // })
+        // .await?;
+
+        // log::debug!(
+        //     "read {} ({:.2}) from Nix at {:.2} MiB/s",
+        //     store_path,
+        //     size,
+        //     speed
+        // );
+
+        Ok(NarStream::new(this_obj))
+    }
+}
+
 mod tests {
+    use ::deadpool::managed::PoolBuilder;
     use pubsub_util::init_logger;
+
+    use crate::Manager;
 
     use super::*;
 
@@ -398,27 +523,31 @@ mod tests {
     #[tokio::test]
     async fn get_nar() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         init_logger();
-        let nix_socket = NixClient::connect_unix_default().await?;
-        let mut nix_client = NixClient::handshake(nix_socket).await?;
-
+        let pool: Pool = Manager::builder(NixClient::default_path())
+            .max_size(16)
+            .build()
+            .unwrap();
         let store_path = StorePath::try_from(
             "/nix/store/7fppvgqxs3zxhvrpqnmwydn70bzgbnnx-rustc-wrapper-1.95.0",
         )?;
 
-        let path_info = nix_client.query_path_info(&store_path).await?;
+        let path_info = pool
+            .get()
+            .await
+            .unwrap()
+            .query_path_info(&store_path)
+            .await?;
         match path_info {
             Some(path_info) => {
-                let nar = nix_client.nar_from_path(&store_path).await?;
-                println!("length nar_bytes: {}", nar.bytes.len());
+                let mut nar =
+                    NixClient::nar_from_path(pool.get().await.unwrap(), &store_path).await?;
 
                 let valid_path_info = wire::ValidPathInfo::new(store_path, path_info);
 
-                nix_client
-                    .add_to_store_nar(&valid_path_info, true, false, &nar)
-                    .await?;
-
-                nix_client
-                    .add_to_store_nar(&valid_path_info, true, false, &nar)
+                pool.get()
+                    .await
+                    .unwrap()
+                    .add_to_store_nar(&valid_path_info, true, false, &mut nar)
                     .await?;
 
                 Ok(())

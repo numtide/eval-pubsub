@@ -59,8 +59,8 @@ where
 }
 
 pub struct FramedNixReader<R> {
-    read_buffer: BytesMut,
-    reader: R,
+    pub(crate) read_buffer: BytesMut,
+    pub(crate) reader: R,
 }
 
 impl<R> FramedNixReader<R> {
@@ -87,27 +87,27 @@ where
         Ok(res)
     }
 
-    pub async fn nar_read(&mut self) -> Result<wire::Nar, Error> {
-        let mut deserializer = wire::NarDeserializer::new();
-        loop {
-            let res = deserializer
-                .parse(&self.read_buffer)
-                .map_err(|err| err.to_owned());
-            match res {
-                Ok((input, ok)) => {
-                    let _ = self
-                        .read_buffer
-                        .split_to(self.read_buffer.len() - input.len());
-                    break Ok(ok);
-                }
-                Err(nom::Err::Incomplete(_)) => {
-                    let _ = self.reader.read_buf(&mut self.read_buffer).await?;
-                }
-                Err(nom::Err::Error(err)) => break Err(Error::Wire(wire::Error::Nom(err))),
-                Err(nom::Err::Failure(err)) => break Err(Error::Wire(wire::Error::Nom(err))),
-            }
-        }
-    }
+    // pub async fn nar_read(&mut self) -> Result<wire::Nar, Error> {
+    //     let mut deserializer = wire::NarDeserializer::new();
+    //     loop {
+    //         let res = deserializer
+    //             .parse(&self.read_buffer)
+    //             .map_err(|err| err.to_owned());
+    //         match res {
+    //             Ok((input, ok)) => {
+    //                 let _ = self
+    //                     .read_buffer
+    //                     .split_to(self.read_buffer.len() - input.len());
+    //                 break Ok(ok);
+    //             }
+    //             Err(nom::Err::Incomplete(_)) => {
+    //                 let _ = self.reader.read_buf(&mut self.read_buffer).await?;
+    //             }
+    //             Err(nom::Err::Error(err)) => break Err(Error::Wire(wire::Error::Nom(err))),
+    //             Err(nom::Err::Failure(err)) => break Err(Error::Wire(wire::Error::Nom(err))),
+    //         }
+    //     }
+    // }
 
     pub async fn nom_read<A>(&mut self, protocol_version: ProtocolVersion) -> Result<A, Error>
     where

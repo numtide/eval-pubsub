@@ -16,33 +16,29 @@ impl From<Vec<u8>> for Nar {
 }
 
 pub struct NarDeserializer {
-    cursor: usize,
     stack: Vec<NarParserStep>,
 }
 
 impl NarDeserializer {
     pub fn new() -> Self {
         Self {
-            cursor: 0,
             stack: vec![NarParserStep::Nar],
         }
     }
 
     pub fn parse<'a>(
         &mut self,
-        data: &'a [u8],
-    ) -> nom::IResult<&'a [u8], Nar, nom::error::Error<&'a [u8]>> {
+        mut data: &'a [u8],
+    ) -> nom::IResult<&'a [u8], bool, nom::error::Error<&'a [u8]>> {
         while !self.stack.is_empty() {
-            let (remainder, _) = advance(&mut self.stack, &data[self.cursor..])?;
-            self.cursor = data.len() - remainder.len();
+            match advance(&mut self.stack, &data) {
+                Ok((remainder, _)) => data = remainder,
+                Err(nom::Err::Incomplete(_)) => return Ok((&data, self.stack.is_empty())),
+                Err(err) => return Err(err),
+            }
         }
 
-        Ok((
-            &data[self.cursor..],
-            Nar {
-                bytes: Vec::from(&data[0..self.cursor]),
-            },
-        ))
+        Ok((&data, self.stack.is_empty()))
     }
 }
 
@@ -192,9 +188,9 @@ mod tests {
 
         let mut deserializer = NarDeserializer::new();
 
-        let (input, nar) = deserializer.parse(data).unwrap();
+        let (input, done) = deserializer.parse(data).unwrap();
 
-        assert_eq!(data.len(), nar.bytes.len());
         assert!(input.is_empty());
+        assert!(done)
     }
 }

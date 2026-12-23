@@ -1,0 +1,19 @@
+[package]
+name = "pubsub-nix"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+async-stream = "*"
+bytes = "1.12"
+futures = "0.3"
+pubsub-util = { path = "../pubsub-util" }
+tokio = { version = "*", features = ["macros", "io-util", "net"] }
+thiserror = "1.0"
+nom = "8.0"
+base16 = "0.2"
+base64 = "0.23"
+log = "0.4"
+nix-base32 = "0.2"
+deadpool = { version = "0.13", features = ["managed"] }
+itertools = { version = "0.15" }
