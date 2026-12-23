@@ -15,6 +15,7 @@ use crate::{
     wire::{Nar, NixError, Operation, StorePath, Trust, UnkeyedValidPathInfo},
 };
 
+pub mod flake;
 pub mod framed;
 pub mod wire;
 

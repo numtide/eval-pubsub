@@ -65,8 +65,11 @@ struct FlakeArchive {
     path: String,
 }
 
-pub async fn gather_flake_inputs(store_path: &StorePath) -> Result<Vec<StorePath>, FlakeError> {
-    log::debug!("gathering flake inputs of flake {}", store_path);
+pub async fn gather_flake_inputs<S>(store_path: S) -> Result<Vec<StorePath>, FlakeError>
+where
+    S: AsRef<str>,
+{
+    log::debug!("gathering flake inputs of flake {}", store_path.as_ref());
 
     let mut child = Command::new("nix")
         .args(&[
@@ -76,7 +79,7 @@ pub async fn gather_flake_inputs(store_path: &StorePath) -> Result<Vec<StorePath
             "archive",
             "--json",
         ])
-        .arg(store_path.to_string())
+        .arg(store_path.as_ref())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -111,7 +114,8 @@ mod tests {
         let flake_ref = "github:nix-community/NixNG";
         let (store_path, _) = resolve_flake_ref(flake_ref).await.unwrap();
 
-        let flake_inputs = gather_flake_inputs(&store_path).await.unwrap();
+        let flake_inputs = gather_flake_inputs(&flake_ref).await.unwrap();
+        assert!(flake_inputs.contains(&store_path));
         assert_eq!(flake_inputs.len(), 4);
 
         Ok(())
