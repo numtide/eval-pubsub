@@ -1,9 +1,8 @@
 use std::{cmp::min, collections::HashSet, fmt, ops::DerefMut as _, path::PathBuf};
 
 use ::deadpool::managed;
-use async_stream::stream;
 use bytes::Bytes;
-use futures::{Stream, StreamExt, stream};
+use futures::{Stream, StreamExt};
 use pubsub_util::measure_speed;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
@@ -12,7 +11,7 @@ use tokio::{
 
 use crate::{
     framed::{FramedNixReader, FramedNixWriter},
-    wire::{Nar, NixError, Operation, StorePath, Trust, UnkeyedValidPathInfo},
+    wire::{Operation, StorePath, Trust, UnkeyedValidPathInfo},
 };
 
 pub mod flake;
@@ -69,7 +68,6 @@ impl managed::Manager for Manager {
 pub type Pool = managed::Pool<Manager>;
 
 pub struct NarStream {
-    cursor: usize,
     client: managed::Object<Manager>,
     done: bool,
     deserializer: wire::NarDeserializer,
@@ -78,16 +76,9 @@ pub struct NarStream {
 impl NarStream {
     pub fn new(client: managed::Object<Manager>) -> Self {
         Self {
-            cursor: 0,
             client,
             done: false,
             deserializer: wire::NarDeserializer::new(),
-        }
-    }
-
-    pub fn finalize(self) {
-        if !self.done {
-            managed::Object::take(self.client);
         }
     }
 }
@@ -336,7 +327,7 @@ where
         info: &wire::ValidPathInfo,
         repair: bool,
         dont_check_sigs: bool,
-        nar: &mut S,
+        mut nar: S,
     ) -> Result<(), Error>
     where
         S: Stream<Item = Bytes> + Unpin,
@@ -462,25 +453,12 @@ impl NixClient<()> {
 
         this.flush().await?;
 
-        // let (size, speed, nar): (_, _, Nar) = measure_speed::<_, _, Error>(async {
-        //     let nar = this.nix_socket_r.nar_read().await?;
-        //     Ok((nar.bytes.len(), nar))
-        // })
-        // .await?;
-
-        // log::debug!(
-        //     "read {} ({:.2}) from Nix at {:.2} MiB/s",
-        //     store_path,
-        //     size,
-        //     speed
-        // );
-
         Ok(NarStream::new(this_obj))
     }
 }
 
+#[cfg(test)]
 mod tests {
-    use ::deadpool::managed::PoolBuilder;
     use pubsub_util::init_logger;
 
     use crate::Manager;
@@ -540,16 +518,32 @@ mod tests {
             .await?;
         match path_info {
             Some(path_info) => {
-                let mut nar =
-                    NixClient::nar_from_path(pool.get().await.unwrap(), &store_path).await?;
+                assert_eq!(pool.status().max_size, 16);
+                assert_eq!(pool.status().size, 1);
+                assert_eq!(pool.status().available, 1);
+                assert_eq!(pool.status().waiting, 0);
+
+                let nar = NixClient::nar_from_path(pool.get().await.unwrap(), &store_path).await?;
 
                 let valid_path_info = wire::ValidPathInfo::new(store_path, path_info);
+
+                log::debug!("pool status: {:?}", pool.status());
+
+                assert_eq!(pool.status().max_size, 16);
+                assert_eq!(pool.status().size, 1);
+                assert_eq!(pool.status().available, 0);
+                assert_eq!(pool.status().waiting, 0);
 
                 pool.get()
                     .await
                     .unwrap()
-                    .add_to_store_nar(&valid_path_info, true, false, &mut nar)
+                    .add_to_store_nar(&valid_path_info, true, false, nar)
                     .await?;
+
+                assert_eq!(pool.status().max_size, 16);
+                assert_eq!(pool.status().size, 2);
+                assert_eq!(pool.status().available, 2);
+                assert_eq!(pool.status().waiting, 0);
 
                 Ok(())
             }

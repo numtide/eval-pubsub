@@ -7,6 +7,7 @@ edition = "2024"
 async-stream = "*"
 bytes = "1.12"
 futures = "0.3"
+pubsub-proto = { path = "../pubsub-proto" }
 pubsub-util = { path = "../pubsub-util" }
 tokio = { version = "*", features = ["macros", "io-util", "net"] }
 thiserror = "1.0"
