@@ -6,7 +6,7 @@ use nom::Parser as _;
 
 use crate::wire::{self, Error, NixDeserialize, NixSerialize};
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash)]
 pub struct StorePathHash {
     pub hash: [u8; 20],
 }
@@ -20,6 +20,12 @@ impl From<&StorePathHash> for String {
 impl From<StorePathHash> for String {
     fn from(value: StorePathHash) -> Self {
         to_nix_base32(&value.hash)
+    }
+}
+
+impl std::fmt::Debug for StorePathHash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(Into::<String>::into(self).as_str())
     }
 }
 
