@@ -1,12 +1,13 @@
 use std::{
     fs::File,
     io::{BufReader, stdout},
+    time::Duration,
 };
 
 use clap::Parser as _;
 use futures::StreamExt as _;
 use pubsub_client::Client;
-use tokio::task::JoinSet;
+use tokio::{task::JoinSet, time::sleep};
 
 mod cli;
 
@@ -24,10 +25,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     log::info!("running with config {:?}", cli);
 
-    let mut client = Client::new(cli.endpoint).await?;
-
     match cli.command {
         cli::Command::SubmitJobs { jobs } => {
+            let mut client = Client::new(cli.endpoint, false).await?;
             let mut jobs2 = Vec::with_capacity(jobs.len());
 
             for job in jobs {
@@ -54,6 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             end,
             number,
         } => {
+            let mut client = Client::new(cli.endpoint, false).await?;
             log::info!("tailing {} jobs", jobs.len());
             let mut streams = Vec::with_capacity(jobs.len());
 
@@ -72,6 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         cli::Command::WaitJobs { jobs } => {
+            let mut client = Client::new(cli.endpoint, false).await?;
             log::info!("waiting for {} jobs to conclude", jobs.len());
             let mut clients = Vec::with_capacity(jobs.len());
 
@@ -93,6 +95,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             count,
             filter,
         } => {
+            let mut client = Client::new(cli.endpoint, false).await?;
             let (jobs, total) = client.list_jobs(page, count, filter).await?;
 
             // println!("total: {}", total);
@@ -101,11 +104,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         cli::Command::ListBuilders { page, count } => {
+            let mut client = Client::new(cli.endpoint, false).await?;
             let (builders, total) = client.list_builders(page, count).await?;
 
             println!("total: {}", total);
             for builder in builders {
                 println!("{}", serde_json::to_string(&builder)?);
+            }
+        }
+        cli::Command::Serve {} => {
+            let _client = Client::new(cli.endpoint, true).await?;
+            loop {
+                sleep(Duration::from_secs(120)).await;
             }
         }
     }

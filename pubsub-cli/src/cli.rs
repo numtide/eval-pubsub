@@ -61,6 +61,7 @@ pub enum Command {
         page: i32,
         count: i32,
     },
+    Serve {},
 }
 
 #[derive(clap::Parser, Debug, Eq, Clone, PartialEq)]
