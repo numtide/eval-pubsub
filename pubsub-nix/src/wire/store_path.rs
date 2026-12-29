@@ -96,7 +96,6 @@ fn deserialize_from_string<'a>()
 -> impl nom::Parser<&'a [u8], Output = StorePath, Error = Error<&'a [u8]>> {
     |input: &'a [u8]| {
         let (store_dir, path) = if nom::character::anychar(input)?.1 == '/' {
-            log::trace!("have store dir");
             let (input, parts): (_, Vec<&'a [u8]>) = nom::multi::separated_list1(
                 nom::character::complete::char('/'),
                 nom::bytes::complete::take_till(|c| c == '/' as u8),
