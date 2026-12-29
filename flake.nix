@@ -49,12 +49,6 @@
       {
         devShells = {
           default = pkgs.mkShell {
-            shellHook = ''
-              export FLAKE_ROOT=$PWD
-              export DATABASE_URL="postgres:///pubsub?host=$(realpath $FLAKE_ROOT/postgres/)"
-
-              . ${./shell-hook.sh}
-            '';
             inputsFrom = [ inputs."self".packages.${system}.default ];
 
             packages = with pkgs; [
