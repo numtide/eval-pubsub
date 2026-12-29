@@ -1,4 +1,4 @@
-{ pubsubRecipe }:
+{ pubsubRecipe, crane }:
 {
   lib,
   config,
@@ -16,7 +16,7 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage pubsubRecipe { };
+      default = pkgs.callPackage pubsubRecipe { craneLib = crane.mkLib pkgs; };
     };
 
     logLevel = lib.mkOption {
