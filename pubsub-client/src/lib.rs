@@ -365,28 +365,6 @@ impl Client<Channel> {
         let mut nix_client = self.nix_client.get().await.unwrap();
         let (eval_job, closure) = anonymous_job.resolve(&mut nix_client).await?;
 
-        for store_path in closure {
-            if self
-                .nar_copy_client
-                .download_nar_info(store_path.hash)
-                .await
-                .unwrap()
-                .is_none()
-            {
-                let nar_info = nix_client
-                    .query_path_info(&store_path)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                let nar = nix_client.nar_from_path(&store_path).await.unwrap();
-
-                self.nar_copy_client
-                    .upload_nar(wire::ValidPathInfo::new(store_path, nar_info), nar)
-                    .await
-                    .unwrap()
-            }
-        }
-
         let response = self
             .tonic_client_client
             .submit_job(Request::new(client::SubmitJobRequest {

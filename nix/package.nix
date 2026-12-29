@@ -22,6 +22,7 @@ rustPlatform.buildRustPackage {
       ../pubsub-submitter
       ../pubsub-nar-copy
       ../pubsub-util
+      ../pubsub-nix
     ];
   };
 
