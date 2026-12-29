@@ -9,7 +9,7 @@ use std::{
 
 use derive_where::derive_where;
 use futures::{Stream, StreamExt as _};
-use pubsub_nar_copy::{nix_client::NixClient, nix_flake, wire};
+use pubsub_nix::{NixClient, flake, wire};
 use pubsub_proto::pubsub::{
     client::{self as client, pub_sub_client_client::PubSubClientClient},
     common,
@@ -29,14 +29,11 @@ use crate::error::GrpcError;
 
 type Error = error::Error;
 
-#[derive_where(Clone)]
-pub struct Client<C, RW>
-where
-    C: Clone,
-{
+#[derive(Clone)]
+pub struct Client<C> {
     tonic_client_client: PubSubClientClient<C>,
     nar_copy_client: pubsub_nar_copy::Client<C>,
-    nix_client: Arc<RwLock<NixClient<RW>>>,
+    nix_client: pubsub_nix::Pool,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Debug)]
@@ -132,9 +129,12 @@ impl EvalJob {
     {
         match self {
             Self::Flake { flake_ref, attrs } => {
-                let (store_path, _) = nix_flake::resolve_flake_ref(&flake_ref).await.unwrap();
+                let (store_path, _) = flake::resolve_flake_ref(&flake_ref).await.unwrap();
 
-                let mut inputs = nix_flake::gather_flake_inputs(&store_path).await.unwrap();
+                let mut inputs =
+                    flake::gather_flake_inputs(&format!("path:{}", store_path.to_string()))
+                        .await
+                        .unwrap();
 
                 let eval_job = common::EvalJob {
                     r#type: Some(common::eval_job::Type::Flake(common::eval_job::Flake {
@@ -334,8 +334,8 @@ impl TryFrom<common::JobWithStatus> for JobWithStatus {
     }
 }
 
-impl Client<Channel, UnixStream> {
-    pub async fn new<S>(address: S) -> Result<Self, Error>
+impl Client<Channel> {
+    pub async fn new<S>(address: S, do_serve: bool) -> Result<Self, Error>
     where
         S: AsRef<str>,
     {
@@ -346,17 +346,23 @@ impl Client<Channel, UnixStream> {
             .await
             .map_err(Into::<GrpcError>::into)?;
 
-        let nar_copy_client = pubsub_nar_copy::Client::new(address).await.unwrap();
+        let nar_copy_client =
+            pubsub_nar_copy::Client::new(address, NixClient::default_path(), do_serve)
+                .await
+                .unwrap();
 
         Ok(Client {
             tonic_client_client,
             nar_copy_client,
-            nix_client: Arc::new(RwLock::new(nix_client)),
+            nix_client: pubsub_nix::Manager::builder(NixClient::default_path())
+                .max_size(16)
+                .build()
+                .unwrap(),
         })
     }
 
     pub async fn submit_job(&mut self, anonymous_job: AnonymousJob) -> Result<Uuid, Error> {
-        let mut nix_client = self.nix_client.write().await;
+        let mut nix_client = self.nix_client.get().await.unwrap();
         let (eval_job, closure) = anonymous_job.resolve(&mut nix_client).await?;
 
         for store_path in closure {

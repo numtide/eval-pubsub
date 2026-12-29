@@ -1,4 +1,3 @@
-use pubsub_nar_copy::{nix_client, wire};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -28,5 +27,5 @@ pub enum Error {
     #[error("failed to fetch closure of flake ref {0:?}")]
     FailedToFetchClosure(String),
     #[error("{0}")]
-    NixClient(#[from] nix_client::Error),
+    NixClient(#[from] pubsub_nix::Error),
 }

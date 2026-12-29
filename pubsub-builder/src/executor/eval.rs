@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::Path, process::Stdio};
 
-use pubsub_nar_copy::{nix_client::NixClient, nix_flake, wire};
+use pubsub_nix::wire;
 use pubsub_proto::pubsub as proto;
 use serde::Deserialize;
 use time::UtcDateTime;

@@ -7,6 +7,7 @@ edition = "2024"
 pubsub-proto = { path = "../pubsub-proto" }
 pubsub-util = { path = "../pubsub-util" }
 pubsub-nar-copy = { path = "../pubsub-nar-copy" }
+pubsub-nix = { path = "../pubsub-nix" }
 tokio = "*"
 tokio-stream = "*"
 tonic = "*"

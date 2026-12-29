@@ -1,9 +1,9 @@
 pub mod eval;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-use pubsub_nar_copy::nix_client;
 use pubsub_proto::pubsub as proto;
+use tokio::sync::RwLock;
 use tonic::transport::Channel;
 
 use crate::output::OutputSink;
@@ -41,23 +41,28 @@ impl Conclusion {
 #[derive(Clone)]
 pub struct Executor {
     nix_eval_jobs: PathBuf,
-    nix_client_pool: nix_client::Pool,
-    nar_copy_clients: Vec<pubsub_nar_copy::Client<Channel>>,
+    nix_client_pool: pubsub_nix::Pool,
+    nar_copy_clients: Arc<Vec<RwLock<pubsub_nar_copy::Client<Channel>>>>,
 }
 
 impl Executor {
-    pub fn new<C>(
+    pub fn new<I>(
         nix_eval_jobs: PathBuf,
-        nix_client_pool: nix_client::Pool,
-        nar_copy_client: C,
+        nix_client_pool: pubsub_nix::Pool,
+        nar_copy_client: I,
     ) -> Self
     where
-        C: Into<Vec<pubsub_nar_copy::Client<Channel>>>,
+        I: IntoIterator<Item = pubsub_nar_copy::Client<Channel>>,
     {
         Self {
             nix_eval_jobs,
             nix_client_pool,
-            nar_copy_clients: nar_copy_client.into(),
+            nar_copy_clients: Arc::new(
+                nar_copy_client
+                    .into_iter()
+                    .map(|c| RwLock::new(c))
+                    .collect(),
+            ),
         }
     }
 

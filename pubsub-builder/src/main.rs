@@ -8,7 +8,7 @@ pub mod submitter;
 use std::path::PathBuf;
 
 use clap::Parser;
-use pubsub_nar_copy::nix_client::{self, NixClient};
+use pubsub_nix::{self, NixClient};
 use tokio::sync::mpsc;
 
 use crate::{executor::Executor, submitter::Submitter};
@@ -55,11 +55,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     drop(offers_sender);
 
-    let nix_client = nix_client::deadpool::Manager::builder(NixClient::default_path()).build()?;
+    let nix_client = pubsub_nix::Manager::builder(NixClient::default_path()).build()?;
 
     let mut nar_copy_clients = Vec::with_capacity(args.submitters.len());
     for uri in args.submitters {
-        nar_copy_clients.push(pubsub_nar_copy::client::Client::new(uri).await?);
+        nar_copy_clients.push(
+            pubsub_nar_copy::client::Client::new(uri, NixClient::default_path(), true).await?,
+        );
     }
 
     scheduler::run(

@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 pubsub-proto = { path = "../pubsub-proto" }
 pubsub-nar-copy = { path = "../pubsub-nar-copy" }
+pubsub-nix = { path = "../pubsub-nix" }
+pubsub-util = { path = "../pubsub-util" }
 bytes = "1.12"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "sync", "time", "fs", "io-util"] }
 tokio-stream = "*"

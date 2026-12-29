@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 pubsub-proto = { path = "../pubsub-proto" }
 pubsub-util = { path = "../pubsub-util" }
+pubsub-nix = { path = "../pubsub-nix" }
 tokio = "*"
 tokio-stream = "*"
 async-stream = "*"

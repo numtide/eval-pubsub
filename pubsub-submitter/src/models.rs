@@ -1,4 +1,4 @@
-use pubsub_nar_copy::wire;
+use pubsub_nix::wire;
 use pubsub_proto::pubsub as proto;
 use uuid::Uuid;
 
@@ -221,7 +221,7 @@ impl Job {
 }
 
 pub mod proto_conversion {
-    use pubsub_nar_copy::wire;
+    use pubsub_nix::wire;
     use pubsub_proto::pubsub as proto;
 
     use crate::error::ProtocolError;

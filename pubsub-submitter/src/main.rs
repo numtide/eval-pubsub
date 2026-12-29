@@ -10,11 +10,8 @@ pub mod schema;
 mod tests;
 
 use clap::Parser as _;
-use pubsub_nar_copy::{
-    nar_source::{LocalNarSource, NarSource},
-    nix_client::NixClient,
-    server::NarCopyService,
-};
+use pubsub_nar_copy::server::NarCopyService;
+use pubsub_nix::NixClient;
 use pubsub_proto::pubsub::{
     client::pub_sub_client_server::PubSubClientServer, nar_copy::nar_copy_server::NarCopyServer,
     server::pub_sub_server::PubSubServer,

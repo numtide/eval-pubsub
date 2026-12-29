@@ -7,8 +7,7 @@ use diesel::{
     prelude::Insertable,
     serialize::{IsNull, ToSql},
 };
-use pubsub_nar_copy::wire;
-use time::UtcDateTime;
+use pubsub_nix::wire;
 use uuid::Uuid;
 
 use crate::{

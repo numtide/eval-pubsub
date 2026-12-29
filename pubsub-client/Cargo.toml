@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 pubsub-proto = { path = "../pubsub-proto" }
 pubsub-nar-copy = { path = "../pubsub-nar-copy" }
+pubsub-nix = { path = "../pubsub-nix" }
 pubsub-util = { path = "../pubsub-util" }
 uuid = { version = "1", features = ["v4", "serde"] }
 futures = "0.3"
