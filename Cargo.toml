@@ -7,5 +7,7 @@ members = [
   "pubsub-common",
   "pubsub-proto",
   "pubsub-submitter",
-  "pubsub-nar-copy"
-, "pubsub-util", "pubsub-nix"]
+  "pubsub-nar-copy",
+  "pubsub-util",
+  "pubsub-nix"
+]
