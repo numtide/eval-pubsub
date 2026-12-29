@@ -2,6 +2,7 @@ use std::{cmp::min, collections::HashSet, fmt, ops::DerefMut as _, path::PathBuf
 
 use ::deadpool::managed;
 use bytes::Bytes;
+use deadpool::managed::RecycleError;
 use futures::{Stream, StreamExt};
 use pubsub_util::measure_speed;
 use tokio::{
@@ -58,10 +59,14 @@ impl managed::Manager for Manager {
 
     async fn recycle(
         &self,
-        _: &mut NixClient<UnixStream>,
+        nix_client: &mut NixClient<UnixStream>,
         _: &managed::Metrics,
     ) -> managed::RecycleResult<Error> {
-        Ok(())
+        if nix_client.nix_socket_r.read_buffer.len() != 0 {
+            Err(RecycleError::Backend(Error::Recycle))
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -150,6 +155,8 @@ pub enum Error {
     LogReadWrite(),
     #[error("unknown log type with ID {0}")]
     UnknownLog(u64),
+    #[error("unread data during recycle")]
+    Recycle,
 }
 
 pub struct NixClient<RW> {
