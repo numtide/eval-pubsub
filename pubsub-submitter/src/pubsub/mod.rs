@@ -38,10 +38,6 @@ pub struct PubSubService {
 }
 
 impl PubSubService {
-    pub async fn wait_shutdown(self) {
-        self.job_set.wait_shutdown().await
-    }
-
     async fn check_registered(
         &self,
         conn: &mut Object<AsyncPgConnection>,

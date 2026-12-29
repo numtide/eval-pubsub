@@ -34,16 +34,4 @@ impl JobSet {
             });
         })
     }
-
-    pub async fn wait_shutdown(self) {
-        let mut join_set = self.join_set.write().await;
-        join_set.abort_all();
-        while let Some(res) = join_set.join_next().await {
-            match res {
-                Ok(_) => {}
-                Err(err) if err.is_cancelled() => {}
-                Err(err) => panic::resume_unwind(err.into_panic()),
-            };
-        }
-    }
 }

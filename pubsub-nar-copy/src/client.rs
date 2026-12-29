@@ -7,7 +7,7 @@ use pubsub_proto::pubsub::nar_copy::{
     self,
     nar_copy_client::{self, NarCopyClient},
 };
-use pubsub_util::uuid_interceptor::UuidInterceptor;
+use pubsub_util::{job_set::JobSet, uuid_interceptor::UuidInterceptor};
 use tokio::{
     sync::mpsc::{self},
     task::JoinHandle,
@@ -39,8 +39,7 @@ pub enum Error {
 #[derive(Clone)]
 pub struct Client<C> {
     tonic_client: nar_copy_client::NarCopyClient<InterceptedService<C, UuidInterceptor>>,
-    nar_requests_handle: Arc<Option<JoinHandle<()>>>,
-    nar_info_requests_handle: Arc<Option<JoinHandle<()>>>,
+    job_set: JobSet,
 }
 
 trait StatusIntoOption {
@@ -94,7 +93,7 @@ async fn handle_nar_request(
                                 .upload_nar(ReceiverStream::new(nar_rx))
                                 .await
                                 .unwrap();
-                            log::debug!("began upload");
+                            log::debug!("upload done");
                         },
                         async {
                             let mut nar = nar.map(move |nar_chunk| nar_copy::UploadNarRequest {
@@ -300,43 +299,47 @@ impl Client<Channel> {
             .max_size(16)
             .build()
             .unwrap();
+        let job_set = JobSet::new();
 
-        let nar_requests_handle = if do_serve {
+        if do_serve {
             let tonic_client = tonic_client.clone();
             let nix_pool = nix_pool.clone();
-            let handle = tokio::task::spawn(async move {
-                reverse_rpc::await_requests(NarRequestStreamRpc {
-                    pool: nix_pool,
-                    tonic_client,
-                })
+            job_set
+                .spawn(
+                    "handle NAR requests",
+                    async move {
+                        reverse_rpc::await_requests(NarRequestStreamRpc {
+                            pool: nix_pool,
+                            tonic_client,
+                        })
+                        .await
+                    },
+                    async {},
+                )
                 .await;
-            });
+        }
 
-            Some(handle)
-        } else {
-            None
-        };
-
-        let nar_info_requests_handle = if do_serve {
+        if do_serve {
             let tonic_client = tonic_client.clone();
             let nix_pool = nix_pool.clone();
-            let handle = tokio::task::spawn(async move {
-                reverse_rpc::await_requests(NarInfoRequestStreamRpc {
-                    pool: nix_pool,
-                    tonic_client,
-                })
+            job_set
+                .spawn(
+                    "handle NAR info requests",
+                    async move {
+                        reverse_rpc::await_requests(NarInfoRequestStreamRpc {
+                            pool: nix_pool,
+                            tonic_client,
+                        })
+                        .await
+                    },
+                    async {},
+                )
                 .await;
-            });
-
-            Some(handle)
-        } else {
-            None
-        };
+        }
 
         Ok(Client {
             tonic_client,
-            nar_requests_handle: Arc::new(nar_requests_handle),
-            nar_info_requests_handle: Arc::new(nar_info_requests_handle),
+            job_set,
         })
     }
 
