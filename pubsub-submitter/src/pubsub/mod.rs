@@ -179,7 +179,7 @@ impl PubSub for PubSubService {
         let mut conn = self.db_connector.get().await.through()?;
         let builder_uuid = UUID_FETCHER
             .from_request(&request)
-            .ok_or(ProtocolError::metadata_missing("x-builder-uuid"))?;
+            .ok_or(ProtocolError::metadata_missing(UUID_FETCHER.header()))?;
         self.check_registered(&mut conn, builder_uuid).await?;
         let job_id = request
             .get_ref()
@@ -228,7 +228,7 @@ impl PubSub for PubSubService {
         let mut conn = self.db_connector.get().await.through()?;
         let builder_uuid = UUID_FETCHER
             .from_request(&request)
-            .ok_or(ProtocolError::metadata_missing("x-builder-uuid"))?;
+            .ok_or(ProtocolError::metadata_missing(UUID_FETCHER.header()))?;
         self.check_registered(&mut conn, builder_uuid).await?;
         let job_id = request
             .get_ref()
