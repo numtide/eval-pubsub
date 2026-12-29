@@ -37,19 +37,6 @@ pub struct PubSubService {
     job_set: JobSet,
 }
 
-impl PubSubService {
-    async fn check_registered(
-        &self,
-        conn: &mut Object<AsyncPgConnection>,
-        builder_uuid: Uuid,
-    ) -> Result<(), SubmitterError> {
-        match db_connector::get_builder(conn, builder_uuid).await? {
-            Some(_builder) => Ok(()),
-            None => Err(SubmitterError::Unregistered {}),
-        }
-    }
-}
-
 const UUID_FETCHER: UuidFetcher = UuidFetcher::new("x-builder-uuid");
 
 #[tonic::async_trait]
@@ -651,14 +638,12 @@ impl PubSubClient for PubSubService {
 }
 
 impl PubSubService {
-    pub async fn new<S>(
-        database_url: S,
-    ) -> Result<PubSubService, Box<dyn std::error::Error + Send + Sync>>
+    pub async fn new<S>(database_url: S) -> Result<Self, Box<dyn std::error::Error + Send + Sync>>
     where
         S: AsRef<str>,
     {
         let (db_connector, connection) = DBConnector::new(database_url.as_ref().to_owned()).await?;
-        let pub_sub_service = PubSubService {
+        let pub_sub_service = Self {
             job_set: JobSet::new(),
             db_connector,
         };
@@ -676,6 +661,17 @@ impl PubSubService {
             .await;
 
         Ok(pub_sub_service)
+    }
+
+    async fn check_registered(
+        &self,
+        conn: &mut Object<AsyncPgConnection>,
+        builder_uuid: Uuid,
+    ) -> Result<(), SubmitterError> {
+        match db_connector::get_builder(conn, builder_uuid).await? {
+            Some(_builder) => Ok(()),
+            None => Err(SubmitterError::Unregistered {}),
+        }
     }
 
     pub fn run_migrations(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
