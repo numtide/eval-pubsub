@@ -7,6 +7,7 @@ use pubsub_proto::pubsub::server::pub_sub_server::PubSub;
 
 use itertools::Itertools;
 use pubsub_util::job_set::JobSet;
+use pubsub_util::uuid_interceptor::UuidFetcher;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -53,21 +54,7 @@ impl PubSubService {
     }
 }
 
-fn get_uuid_from_request<T>(request: &Request<T>) -> Result<Uuid, SubmitterError> {
-    request
-        .metadata()
-        .get("x-builder-uuid")
-        .ok_or(ProtocolError::metadata_missing("uuid"))
-        .and_then(|metadata_value| {
-            metadata_value
-                .to_str()
-                .map_err(|_| ProtocolError::metadata_invalid("uuid"))
-        })
-        .and_then(|metadata_value| {
-            Uuid::parse_str(metadata_value).map_err(|_| ProtocolError::metadata_invalid("uuid"))
-        })
-        .map_err(Into::into)
-}
+const UUID_FETCHER: UuidFetcher = UuidFetcher::new("x-builder-uuid");
 
 #[tonic::async_trait]
 impl PubSub for PubSubService {
@@ -113,7 +100,9 @@ impl PubSub for PubSubService {
         let mut conn = self.db_connector.get().await.through()?;
         let mut conn_listener = self.db_connector.get().await.through()?;
         let mut conn_notifs = self.db_connector.get().await.through()?;
-        let builder_uuid = get_uuid_from_request(&request)?;
+        let builder_uuid = UUID_FETCHER
+            .from_request(&request)
+            .ok_or(ProtocolError::metadata_missing(UUID_FETCHER.header()))?;
         self.check_registered(&mut conn, builder_uuid).await?;
         let listening = Arc::new(Notify::new());
 
@@ -192,7 +181,9 @@ impl PubSub for PubSubService {
         request: Request<proto::server::PickJobRequest>,
     ) -> Result<Response<proto::server::PickJobResponse>, Status> {
         let mut conn = self.db_connector.get().await.through()?;
-        let builder_uuid = get_uuid_from_request(&request)?;
+        let builder_uuid = UUID_FETCHER
+            .from_request(&request)
+            .ok_or(ProtocolError::metadata_missing("x-builder-uuid"))?;
         self.check_registered(&mut conn, builder_uuid).await?;
         let job_id = request
             .get_ref()
@@ -239,7 +230,9 @@ impl PubSub for PubSubService {
         request: Request<proto::server::ConcludeJobRequest>,
     ) -> Result<Response<proto::server::ConcludeJobResponse>, Status> {
         let mut conn = self.db_connector.get().await.through()?;
-        let builder_uuid = get_uuid_from_request(&request)?;
+        let builder_uuid = UUID_FETCHER
+            .from_request(&request)
+            .ok_or(ProtocolError::metadata_missing("x-builder-uuid"))?;
         self.check_registered(&mut conn, builder_uuid).await?;
         let job_id = request
             .get_ref()

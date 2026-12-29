@@ -1,4 +1,5 @@
 pub mod job_set;
+pub mod uuid_interceptor;
 
 pub async fn measure_speed<F, T, E>(go: F) -> Result<(f64, f64, T), E>
 where
