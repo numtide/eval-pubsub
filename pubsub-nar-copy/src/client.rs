@@ -64,8 +64,8 @@ async fn handle_nar_request(
     client: &mut NarCopyClient<InterceptedService<Channel, UuidInterceptor>>,
     nix_pool: &mut pubsub_nix::Pool,
 ) -> nar_copy::StreamNarResponse {
-    log::debug!("handling NAR request");
     let hash: wire::StorePathHash = request.hash.try_into().unwrap();
+    log::debug!("{:?}: handling NAR request", hash);
     // we need to get a Nix client from the pool, it'll be later used to stream the NAR out of Nix
     let mut nix_client = nix_pool.get().await.unwrap();
     let store_path = nix_client.query_path_from_hash_part(hash).await.unwrap();
@@ -80,7 +80,6 @@ async fn handle_nar_request(
                     let nar = NixClient::nar_from_path(nix_client, &store_path)
                         .await
                         .unwrap();
-                    log::debug!("got a NAR stream from Nix");
 
                     // we make a channel, into which we can shove the chunks we get from Nix directly
                     let (nar_tx, nar_rx) = mpsc::channel(1);
@@ -93,19 +92,16 @@ async fn handle_nar_request(
                                 .upload_nar(ReceiverStream::new(nar_rx))
                                 .await
                                 .unwrap();
-                            log::debug!("upload done");
                         },
                         async {
                             let mut nar = nar.map(move |nar_chunk| nar_copy::UploadNarRequest {
                                 request_id: request.request_id,
                                 nar_chunk: Some(nar_chunk.into()),
                             });
-                            log::debug!("showing it down the pipe...");
                             // we feed the NAR stream into the channel one by one
                             while let Some(nar_chunk) = nar.next().await {
-                                nar_tx.send(nar_chunk).await.unwrap()
+                               nar_tx.send(nar_chunk).await.unwrap()
                             }
-                            log::debug!("showing it down the pipe done");
                             drop(nar_tx);
                         }
                     };
