@@ -14,12 +14,19 @@ craneLib.buildPackage {
     fileset = lib.fileset.unions [
       (craneLib.fileset.commonCargoSources ../.)
       (lib.fileset.fileFilter (file: file.hasExt "proto") ../.)
-      (lib.fileset.maybeMissing ../pubsub-submitter/migrations)
+      ../pubsub-submitter/migrations
+      ../pubsub-nix/src/wire/flake.nar
     ];
   };
 
+  cargoTestExtraArgs = lib.join " " [
+    "--"
+    "--skip tests::test_get_closure"
+    "--skip tests::handshake"
+    "--skip flake::tests::gather"
+    "--skip tests::get_nar"
+  ];
+
   nativeBuildInputs = [ protobuf ];
   buildInputs = [ libpq ];
-
-  doCheck = false;
 }
