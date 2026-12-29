@@ -12,6 +12,10 @@
     url = "https://channels.nixos.org/nixos-26.05/nixexprs.tar.zst";
   };
 
+  inputs."crane" = {
+    url = "github:ipetkov/crane";
+  };
+
   outputs =
     inputs:
     let
@@ -35,13 +39,15 @@
         };
       };
     }
-    // inputs."flake-utils".lib.eachSystem systems (system: {
-      devShells =
-        let
-          pkgs = pkgs'.${system};
-          treefmtEval = inputs."treefmt-nix".lib.evalModule pkgs ./treefmt.nix;
-        in
-        {
+    // inputs."flake-utils".lib.eachSystem systems (
+      system:
+      let
+        pkgs = pkgs'.${system};
+        treefmtEval = inputs."treefmt-nix".lib.evalModule pkgs ./treefmt.nix;
+        craneLib = inputs."crane".mkLib pkgs;
+      in
+      {
+        devShells = {
           default = pkgs.mkShell {
             shellHook = ''
               export FLAKE_ROOT=$PWD
@@ -49,36 +55,32 @@
 
               . ${./shell-hook.sh}
             '';
+            inputsFrom = [ inputs."self".packages.${system}.default ];
 
             packages = with pkgs; [
-              cargo
               cargo-expand
-              rustc
               rustfmt
               nixfmt
               treefmtEval.config.build.wrapper
-              protobuf
               rust-analyzer
               plantuml
               diesel-cli
-              podman
-              libpq
               nix-eval-jobs
-              postgresql_18
               xxd
               jq
             ];
           };
         };
 
-      packages.default = pkgs'.${system}.callPackage ./nix/package.nix { };
+        packages.default = pkgs.callPackage ./nix/package.nix { inherit craneLib; };
 
-      checks = lib.optionalAttrs (lib.elem system lib.platforms.linux) {
-        e2e = import ./nix/e2e {
-          pkgs = pkgs'.${system};
-          pubsub = inputs.self.packages.${system}.default;
-          inherit (inputs."self") nixosModules;
+        checks = lib.optionalAttrs (lib.elem system lib.platforms.linux) {
+          e2e = import ./nix/e2e {
+            inherit pkgs;
+            pubsub = inputs.self.packages.${system}.default;
+            inherit (inputs."self") nixosModules;
+          };
         };
-      };
-    });
+      }
+    );
 }

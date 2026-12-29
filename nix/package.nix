@@ -1,32 +1,22 @@
 {
   lib,
-  rustPlatform,
+  craneLib,
   protobuf,
   libpq,
 }:
 
-rustPlatform.buildRustPackage {
+craneLib.buildPackage {
   pname = "pubsub-eval";
   version = "0.1.0";
 
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
-      ../Cargo.toml
-      ../Cargo.lock
-      ../pubsub-builder
-      ../pubsub-cli
-      ../pubsub-client
-      ../pubsub-common
-      ../pubsub-proto
-      ../pubsub-submitter
-      ../pubsub-nar-copy
-      ../pubsub-util
-      ../pubsub-nix
+      (craneLib.fileset.commonCargoSources ../.)
+      (lib.fileset.fileFilter (file: file.hasExt "proto") ../.)
+      (lib.fileset.maybeMissing ../pubsub-submitter/migrations)
     ];
   };
-
-  cargoLock.lockFile = ../Cargo.lock;
 
   nativeBuildInputs = [ protobuf ];
   buildInputs = [ libpq ];
