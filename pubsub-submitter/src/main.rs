@@ -6,8 +6,6 @@ pub mod postgres;
 pub mod pubsub;
 pub mod queue;
 pub mod schema;
-#[cfg(test)]
-mod tests;
 
 use clap::Parser as _;
 use pubsub_nar_copy::server::NarCopyService;
