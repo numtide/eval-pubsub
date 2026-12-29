@@ -1,3 +1,4 @@
+use futures::FutureExt;
 use pubsub_nix::wire;
 use pubsub_proto::pubsub::nar_copy::{self, NarInfo, nar_copy_server};
 use pubsub_util::{job_set::JobSet, uuid_interceptor::UuidFetcher};
@@ -29,20 +30,23 @@ impl From<Error> for tonic::Status {
     }
 }
 
+type NarRequestState = reverse_rpc::StateMap<
+    Uuid,
+    nar_copy::StreamNarRequest,
+    nar_copy::StreamNarResponse,
+    mpsc::Sender<nar_copy::NarChunk>,
+>;
+type NarInfoRequestState = reverse_rpc::StateMap<
+    Uuid,
+    nar_copy::StreamNarInfoRequest,
+    nar_copy::StreamNarInfoResponse,
+    (),
+>;
+
 pub struct NarCopyService {
     job_set: JobSet,
-    nar_request_state: reverse_rpc::StateMap<
-        Uuid,
-        nar_copy::StreamNarRequest,
-        nar_copy::StreamNarResponse,
-        mpsc::Sender<nar_copy::NarChunk>,
-    >,
-    nar_info_request_state: reverse_rpc::StateMap<
-        Uuid,
-        nar_copy::StreamNarInfoRequest,
-        nar_copy::StreamNarInfoResponse,
-        (),
-    >,
+    nar_request_state: NarRequestState,
+    nar_info_request_state: NarInfoRequestState,
 }
 
 impl<'a> NarCopyService {
@@ -91,6 +95,68 @@ impl<'a> NarCopyService {
     // }
 }
 
+async fn locate_nar_info<S, U>(
+    nar_info_request_state: &NarInfoRequestState,
+    requesting_client_id: Uuid,
+    hash: S,
+    client_ids: U,
+) -> Option<(NarInfo, Uuid)>
+where
+    S: Into<String>,
+    U: IntoIterator<Item = Uuid>,
+    <U as IntoIterator>::IntoIter: ExactSizeIterator,
+{
+    let client_ids = client_ids.into_iter();
+    let hash = hash.into();
+
+    log::info!(
+        "attempting to locate NAR info with hash {:?} in {} sources",
+        hash,
+        client_ids.len()
+    );
+
+    let locations = futures::future::join_all(client_ids.map(|client_id| {
+        let hash = hash.clone();
+        async move {
+            if client_id == requesting_client_id {
+                return None;
+            }
+            let response = nar_info_request_state
+                .make_request(
+                    client_id,
+                    |request_id| nar_copy::StreamNarInfoRequest {
+                        request_id,
+                        hash: hash.clone(),
+                    },
+                    (),
+                )
+                .await;
+            match response.r#type {
+                Some(nar_copy::stream_nar_info_response::Type::Success(
+                    nar_copy::stream_nar_info_response::Success { nar_info },
+                )) => return nar_info,
+                Some(nar_copy::stream_nar_info_response::Type::Error(_)) => return None,
+                None => return None,
+            }
+        }
+        .map(move |nar_info| nar_info.map(|nar_info| (nar_info, client_id)))
+    }));
+
+    locations
+        .await
+        .into_iter()
+        .filter_map(|presence| presence)
+        .nth(0)
+        .map(|(nar_info, client_id)| {
+            log::info!(
+                "located NAR info with hash {:?} on client {}",
+                hash.clone(),
+                client_id
+            );
+            (nar_info, client_id)
+        })
+}
+
 #[tonic::async_trait]
 impl nar_copy_server::NarCopy for NarCopyService {
     async fn download_nar_info(
@@ -105,51 +171,24 @@ impl nar_copy_server::NarCopy for NarCopyService {
         let hash = request.hash;
 
         let clients = self.nar_info_request_state.get_clients().await;
-        log::info!(
-            "attempting to locate NAR info with hash {:?} in {} sources",
-            hash,
-            clients.len()
-        );
 
-        for client_id in clients {
-            if client_id == requesting_client_id {
-                continue;
-            }
+        let client_id = locate_nar_info(
+            &self.nar_info_request_state,
+            requesting_client_id,
+            &hash,
+            clients,
+        )
+        .await;
 
-            log::info!("trying client {:?}", client_id);
-            let response = self
-                .nar_info_request_state
-                .make_request(
-                    client_id,
-                    |request_id| nar_copy::StreamNarInfoRequest {
-                        request_id,
-                        hash: hash.clone(),
-                    },
-                    (),
-                )
-                .await;
-            match response.r#type {
-                Some(nar_copy::stream_nar_info_response::Type::Success(
-                    nar_copy::stream_nar_info_response::Success { nar_info },
-                )) => {
-                    log::info!(
-                        "located NAR info with hash {:?} on client {}",
-                        hash,
-                        client_id
-                    );
-                    return Ok(tonic::Response::new(nar_copy::DownloadNarInfoResponse {
-                        nar_info,
-                    }));
-                }
-                Some(nar_copy::stream_nar_info_response::Type::Error(_)) => continue,
-                None => continue,
-            }
+        match client_id {
+            Some((nar_info, _)) => Ok(tonic::Response::new(nar_copy::DownloadNarInfoResponse {
+                nar_info: Some(nar_info),
+            })),
+            None => Err(tonic::Status::not_found(format!(
+                "hash {:?} not found",
+                hash
+            ))),
         }
-
-        Err(tonic::Status::not_found(format!(
-            "hash {:?} not found",
-            hash
-        )))
     }
 
     type DownloadNarStream = ReceiverStream<Result<nar_copy::DownloadNarResponse, tonic::Status>>;
@@ -167,6 +206,7 @@ impl nar_copy_server::NarCopy for NarCopyService {
         let (res_tx, res_rx) = mpsc::channel(1);
 
         let nar_request_state = self.nar_request_state.clone();
+        let nar_info_request_state = self.nar_info_request_state.clone();
 
         self.job_set
             .spawn(
@@ -174,16 +214,22 @@ impl nar_copy_server::NarCopy for NarCopyService {
                 {
                     let res_tx = res_tx.clone();
                     async move {
-                        let clients = nar_request_state.get_clients().await;
+                        let client_ids = nar_request_state.get_clients().await;
                         log::info!(
                             "attempting to locate NAR with hash {} from {} sources",
                             hash,
-                            clients.len()
+                            client_ids.len()
                         );
-                        for client_id in clients {
-                            if client_id == requesting_client_id {
-                                continue;
-                            }
+
+                        let client_id = locate_nar_info(
+                            &nar_info_request_state,
+                            requesting_client_id,
+                            &hash,
+                            client_ids,
+                        )
+                        .await;
+
+                        if let Some((_nar_info, client_id)) = client_id {
                             let response = nar_request_state
                                 .make_request(
                                     client_id,
@@ -203,10 +249,10 @@ impl nar_copy_server::NarCopy for NarCopyService {
                                     );
                                     return;
                                 }
-                                Some(nar_copy::stream_nar_response::Type::Error(_)) => continue,
-                                None => continue,
+                                Some(nar_copy::stream_nar_response::Type::Error(_)) => {}
+                                None => {}
                             }
-                        }
+                        };
 
                         res_tx
                             .send(Err(tonic::Status::not_found("nar not found")))
