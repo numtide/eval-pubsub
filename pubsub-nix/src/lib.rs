@@ -102,39 +102,33 @@ impl Stream for NarStream {
             return std::task::Poll::Ready(None);
         }
 
-        match std::pin::pin!(
+        let _ = std::pin::pin!(
             client
                 .nix_socket_r
                 .reader
                 .read_buf(&mut client.nix_socket_r.read_buffer)
         )
-        .poll(cx)
-        {
-            std::task::Poll::Ready(_) => {
-                match this.deserializer.parse(&client.nix_socket_r.read_buffer) {
-                    Ok((input, done)) => {
-                        this.done = done;
+        .poll(cx);
 
-                        let read_bytes = client
-                            .nix_socket_r
-                            .read_buffer
-                            .split_to(client.nix_socket_r.read_buffer.len() - input.len());
-                        if read_bytes.is_empty() {
-                            self.poll_next(cx)
-                        } else {
-                            std::task::Poll::Ready(Some(read_bytes.freeze()))
-                        }
-                    }
-                    Err(nom::Err::Incomplete(_)) => unreachable!(),
-                    Err(nom::Err::Error(err)) => {
-                        panic!("got error during streaming {:?}", err);
-                    }
-                    Err(nom::Err::Failure(err)) => {
-                        panic!("got error during streaming {:?}", err)
-                    }
+        match this.deserializer.parse(&client.nix_socket_r.read_buffer) {
+            Ok((input, done)) => {
+                this.done = done;
+
+                let bytes_parsed = client.nix_socket_r.read_buffer.len() - input.len();
+                let read_bytes = client.nix_socket_r.read_buffer.split_to(bytes_parsed);
+                if read_bytes.is_empty() {
+                    std::task::Poll::Pending
+                } else {
+                    std::task::Poll::Ready(Some(read_bytes.freeze()))
                 }
             }
-            std::task::Poll::Pending => std::task::Poll::Pending,
+            Err(nom::Err::Incomplete(_)) => unreachable!(),
+            Err(nom::Err::Error(err)) => {
+                panic!("got error during streaming {:?}", err);
+            }
+            Err(nom::Err::Failure(err)) => {
+                panic!("got error during streaming {:?}", err)
+            }
         }
     }
 }
