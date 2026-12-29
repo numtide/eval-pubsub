@@ -33,16 +33,24 @@ impl std::fmt::Display for HashError {
 }
 impl std::error::Error for HashError {}
 
-impl TryFrom<String> for StorePathHash {
+impl TryFrom<&str> for StorePathHash {
     type Error = Box<dyn std::error::Error>;
 
-    fn try_from(value: String) -> Result<Self, Self::Error> {
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
         match from_nix_base32(&value) {
             Some(hash) => Ok(StorePathHash {
                 hash: hash.try_into().map_err(|_| Box::new(HashError))?,
             }),
             None => Err(Box::new(HashError)),
         }
+    }
+}
+
+impl TryFrom<String> for StorePathHash {
+    type Error = Box<dyn std::error::Error>;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_from(value.as_str())
     }
 }
 

@@ -4,11 +4,11 @@ use bytes::Bytes;
 use pubsub_proto::pubsub::{
     self as proto, common::JobOutput, server::pub_sub_client::PubSubClient,
 };
+use pubsub_util::uuid_interceptor::UuidInterceptor;
 use tokio::sync::mpsc;
 use tonic::{
-    Request, Status, Streaming,
-    metadata::AsciiMetadataValue,
-    service::{Interceptor, interceptor::InterceptedService},
+    Streaming,
+    service::interceptor::InterceptedService,
     transport::{Channel, Endpoint},
 };
 use uuid::Uuid;
@@ -18,24 +18,9 @@ use crate::{error::BuilderError, executor::Conclusion};
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
-pub struct BuilderUuidInterceptor {
-    builder_uuid: AsciiMetadataValue,
-}
-
-impl Interceptor for BuilderUuidInterceptor {
-    fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {
-        request
-            .metadata_mut()
-            .insert("x-builder-uuid", self.builder_uuid.clone());
-
-        Ok(request)
-    }
-}
-
-#[derive(Debug, Clone)]
 pub struct Submitter {
     uri: String,
-    client: PubSubClient<InterceptedService<Channel, BuilderUuidInterceptor>>,
+    client: PubSubClient<InterceptedService<Channel, UuidInterceptor>>,
 }
 
 #[derive(Debug, Clone)]
@@ -50,17 +35,12 @@ impl Submitter {
     where
         S: Into<String> + Into<Bytes> + Clone,
     {
-        let channel = Endpoint::from_shared(uri.clone())?.connect_lazy();
-        let interceptor = BuilderUuidInterceptor {
-            builder_uuid: builder_uuid
-                .to_string()
-                .parse()
-                .expect("a uuid is valid ascii metadata"),
-        };
+        let interceptor = UuidInterceptor::new("x-builder-uuid", builder_uuid);
+        let endpoint = Endpoint::from_shared(uri.clone())?.connect_lazy();
 
         Ok(Self {
             uri: uri.into(),
-            client: PubSubClient::with_interceptor(channel, interceptor),
+            client: PubSubClient::with_interceptor(endpoint, interceptor),
         })
     }
 

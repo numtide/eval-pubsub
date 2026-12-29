@@ -16,6 +16,7 @@ pub mod pubsub {
     }
 }
 
+use bytes::Bytes;
 use pubsub::*;
 
 impl From<uuid::Uuid> for common::Uuid {
@@ -43,5 +44,11 @@ impl From<common::Uuid> for uuid::Uuid {
 impl From<&common::Uuid> for uuid::Uuid {
     fn from(value: &common::Uuid) -> Self {
         (*value).into()
+    }
+}
+
+impl From<Bytes> for pubsub::nar_copy::NarChunk {
+    fn from(value: Bytes) -> Self {
+        Self { body: value.into() }
     }
 }

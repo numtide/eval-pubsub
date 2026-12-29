@@ -1,8 +1,5 @@
 pub mod client;
-mod framed;
-pub mod nix_client;
-pub mod nix_flake;
+mod reverse_rpc;
 pub mod server;
-pub mod wire;
 
 pub use client::Client;

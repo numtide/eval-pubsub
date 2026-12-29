@@ -1,4 +1,5 @@
 import json
+import time
 import shutil
 
 endpoint = "http://localhost:10000"
@@ -26,6 +27,9 @@ try:
         builder.fail(f"test -e {__flake_path}")
         builder.fail(f"test -e {__subflake_path}")
 
+    with subtest("serve the Nix store of the client"):
+        submitter.succeed(f'systemd-run --setenv=RUST_LOG=pubsub_=trace {__pubsub_cli} --endpoint http://localhost:10000 serve')
+
     with subtest("client submits an eval job"):
         job_uuid_pre = pubsub_cli(['--endpoint', 'http://localhost:10000', 'submit-jobs', f'@{__submit_job}']).strip()
 
@@ -49,6 +53,9 @@ try:
     builder.wait_for_unit("pubsub-builder.service")
 
     builder_uuid = builder.wait_until_succeeds("cat /var/lib/pubsub-builder/uuid", timeout=10).strip()
+
+    # TODO takes a bit?
+    time.sleep(2)
 
     with subtest("builder registers and subscribes"):
         builders = pubsub_cli(['--endpoint', 'http://localhost:10000', 'list-builders', '0', '100'])

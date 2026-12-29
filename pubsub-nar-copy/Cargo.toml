@@ -7,6 +7,7 @@ edition = "2024"
 pubsub-proto = { path = "../pubsub-proto" }
 pubsub-util = { path = "../pubsub-util" }
 pubsub-nix = { path = "../pubsub-nix" }
+uuid = { version = "1", features = ["v4"] }
 tokio = "*"
 tokio-stream = "*"
 async-stream = "*"

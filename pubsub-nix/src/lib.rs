@@ -122,10 +122,10 @@ impl Stream for NarStream {
                     }
                     Err(nom::Err::Incomplete(_)) => unreachable!(),
                     Err(nom::Err::Error(err)) => {
-                        panic!("got error during stream unfolding {:?}", err);
+                        panic!("got error during streaming {:?}", err);
                     }
                     Err(nom::Err::Failure(err)) => {
-                        panic!("got error during stream unfolding {:?}", err)
+                        panic!("got error during streaming {:?}", err)
                     }
                 }
             }
@@ -525,7 +525,7 @@ mod tests {
 
                 let nar = NixClient::nar_from_path(pool.get().await.unwrap(), &store_path).await?;
 
-                let valid_path_info = wire::ValidPathInfo::new(store_path, path_info);
+                let valid_path_info = wire::ValidPathInfo::new(store_path.clone(), path_info);
 
                 log::debug!("pool status: {:?}", pool.status());
 
@@ -544,10 +544,33 @@ mod tests {
                 assert_eq!(pool.status().size, 2);
                 assert_eq!(pool.status().available, 2);
                 assert_eq!(pool.status().waiting, 0);
-
-                Ok(())
             }
             None => panic!("couldn't fetch path_info"),
         }
+
+        let queried_path = pool
+            .get()
+            .await
+            .unwrap()
+            .query_path_from_hash_part(
+                wire::StorePathHash::try_from("7fppvgqxs3zxhvrpqnmwydn70bzgbnnx").unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(queried_path.as_ref(), Some(&store_path));
+        log::info!("resolved {:?}", queried_path);
+
+        let queried_path = pool
+            .get()
+            .await
+            .unwrap()
+            .query_path_from_hash_part(
+                wire::StorePathHash::try_from("7fppvgqxs3zxhvrpqnmwydn70bzgbnnx").unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(queried_path.as_ref(), Some(&store_path));
+
+        Ok(())
     }
 }

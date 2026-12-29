@@ -36,10 +36,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let server = PubSubServer::new(svc.clone());
     let client_server = PubSubClientServer::new(svc);
-    let nix_client = NixClient::handshake(NixClient::connect_unix_default().await?).await?;
-    let nar_sources =
-        [LocalNarSource::new(nix_client).boxed() as Box<dyn NarSource + Send + Sync + 'static>];
-    let nar_copy_server = NarCopyServer::new(NarCopyService::new(nar_sources).await);
+    let nar_copy_server = NarCopyServer::new(NarCopyService::new().await);
     let mut routes = Routes::builder();
     routes.add_service(client_server.clone());
     routes.add_service(server.clone());

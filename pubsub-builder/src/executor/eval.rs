@@ -79,11 +79,16 @@ impl TryFrom<NixEvalJobsLineWeak> for NixEvalJobsLine {
 async fn download_store_path(
     executor: &mut Executor,
     store_path: &wire::StorePath,
-) -> (wire::ValidPathInfo, wire::Nar) {
-    log::debug!("trying to download store path {}", store_path);
+) -> wire::ValidPathInfo {
+    log::debug!(
+        "trying to download store path {} from {} nar copy servers",
+        store_path,
+        executor.nar_copy_clients.len()
+    );
 
     let mut nar = None;
-    for nar_copy_client in &mut executor.nar_copy_clients {
+    for nar_copy_client in executor.nar_copy_clients.as_ref() {
+        let mut nar_copy_client = nar_copy_client.write().await;
         nar = nar_copy_client.download_nar(store_path.hash).await.unwrap();
         if nar.is_some() {
             break;
@@ -97,10 +102,10 @@ async fn download_store_path(
                 .get()
                 .await
                 .unwrap()
-                .add_to_store_nar(&nar_info, false, false, &nar)
+                .add_to_store_nar(&nar_info, false, false, nar)
                 .await
                 .unwrap();
-            (nar_info, nar)
+            nar_info
         }
         None => panic!("couldn't download nar"),
     }
@@ -118,12 +123,7 @@ async fn fetch_inputs_for_eval_job(executor: &mut Executor, eval_job: &proto::co
                 .unwrap()
                 .is_none()
             {
-                let (nar_info, nar) = download_store_path(executor, &store_path).await;
-                nix_client
-                    .add_to_store_nar(&nar_info, false, false, &nar)
-                    .await
-                    .unwrap();
-
+                let _nar_info = download_store_path(executor, &store_path).await;
                 for input in &flake.inputs {
                     let store_path = &wire::StorePath::try_from(input.as_str()).unwrap();
                     if nix_client

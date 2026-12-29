@@ -10,6 +10,7 @@ service NarCopy {
 
   rpc UploadNar(stream UploadNarRequest) returns (UploadNarResponse) {}
   rpc NarRequests(stream StreamNarResponse) returns (stream StreamNarRequest) {}
+  rpc NarInfoRequests(stream StreamNarInfoResponse) returns (stream StreamNarInfoRequest) {}
 }
 
 message DownloadNarInfoRequest {
@@ -34,11 +35,9 @@ message DownloadNarInfoResponse {
 
 message DownloadNarRequest {
   string hash = 1;
-  uint64 chunk_size = 2;
 }
 
 message NarChunk {
-  uint64 offset = 1;
   bytes body = 2;
 }
 
@@ -75,5 +74,26 @@ message StreamNarResponse {
 message StreamNarRequest {
   uint64 request_id = 1;
   string hash = 2;
-  bool nar_info_only = 3;
+}
+
+
+message StreamNarInfoResponse {
+  uint64 request_id = 1;
+
+  enum Error {
+    NOT_FOUND = 0;
+  }
+  message Success {
+    NarInfo nar_info = 3;
+  }
+
+  oneof type {
+    Error error = 2;
+    Success success = 3;
+  }
+}
+
+message StreamNarInfoRequest {
+  uint64 request_id = 1;
+  string hash = 2;
 }
