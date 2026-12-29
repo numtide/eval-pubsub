@@ -36,8 +36,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let client_server = PubSubClientServer::new(svc);
     let nar_copy_server = NarCopyServer::new(NarCopyService::new().await);
     let mut routes = Routes::builder();
-    routes.add_service(client_server.clone());
-    routes.add_service(server.clone());
+    routes.add_service(client_server);
+    routes.add_service(server);
     routes.add_service(nar_copy_server);
     let axum_router = routes.routes().into_axum_router();
     futures::future::join_all(cli.listen_address.into_iter().map(|addr| {
